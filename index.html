@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Parking | Istanbul Okan University</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="app-shell">
+
+    <!-- ÜST BAR / TOP BAR -->
+    <header class="topbar">
+        <div class="brand">
+            <div class="logo-mark">O</div>
+            <div>
+                <strong>ISTANBUL OKAN UNIVERSITY</strong>
+                <span>Smart Parking System</span>
+            </div>
+        </div>
+        <div class="topbar-right">
+            <button id="open-exit-check-btn" class="btn-outline">🚧 Exit Time &amp; Fine Check</button>
+            <span id="role-badge" class="role-badge hidden"></span>
+            <button id="switch-role-btn" class="btn-outline hidden">Switch Role</button>
+        </div>
+    </header>
+
+    <!-- 1. EKRAN: GİRİŞ SEÇİMİ (MÜŞTERİ QR / HOST) / SCREEN 1: ENTRY CHOICE (CUSTOMER QR / HOST) -->
+    <section id="role-screen" class="screen-card center-box">
+        <div class="qr-pill">Entry Gate · License Plate Registered</div>
+        <h1>Welcome</h1>
+        <p class="subtitle">Scan the QR code at your parking space or sign in as a host.</p>
+
+        <div class="role-grid">
+            <div class="role-option" id="btn-select-customer">
+                <div class="role-icon">📱</div>
+                <h3>Scan Parking Space QR (Customer)</h3>
+                <p>Sign in or create an account to scan your parking space QR, choose a stay duration, and pay.</p>
+                <span class="role-cta">Continue with QR →</span>
+            </div>
+
+            <div class="role-option" id="btn-select-host">
+                <div class="role-icon">🛠️</div>
+                <h3>Host Sign In</h3>
+                <p>Manage parking space statuses on the map.</p>
+                <span class="role-cta">Host Sign In →</span>
+            </div>
+        </div>
+
+        <!-- ÜYELİK VE QR TARAMA / MEMBERSHIP & QR SCANNING -->
+        <div id="customer-register-box" class="login-subbox hidden">
+            <h4>Create Your Account</h4>
+            <p>Create your membership before your first scan. In this demo, your account is saved on this device and can be updated later under Account.</p>
+            <form id="customer-register-form" class="customer-account-form">
+                <div class="input-row two-col">
+                    <div>
+                        <label class="field-label" for="register-first-name">First Name</label>
+                        <input id="register-first-name" type="text" maxlength="40" autocomplete="given-name" required>
+                    </div>
+                    <div>
+                        <label class="field-label" for="register-last-name">Last Name</label>
+                        <input id="register-last-name" type="text" maxlength="40" autocomplete="family-name" required>
+                    </div>
+                </div>
+                <div class="input-row two-col">
+                    <div>
+                        <label class="field-label" for="register-email">Email Address</label>
+                        <input id="register-email" type="email" autocomplete="email" required>
+                    </div>
+                    <div>
+                        <label class="field-label" for="register-plate">Vehicle License Plate</label>
+                        <input id="register-plate" type="text" maxlength="12" placeholder="e.g. 34 ABC 123" required>
+                    </div>
+                </div>
+                <div class="input-row two-col">
+                    <div>
+                        <label class="field-label" for="register-password">Password</label>
+                        <input id="register-password" type="password" minlength="8" autocomplete="new-password" required>
+                    </div>
+                    <div>
+                        <label class="field-label" for="register-password-confirm">Confirm Password</label>
+                        <input id="register-password-confirm" type="password" minlength="8" autocomplete="new-password" required>
+                    </div>
+                </div>
+                <div>
+                    <label class="field-label" for="register-payment-method">Payment Method</label>
+                    <select id="register-payment-method" class="form-select">
+                        <option value="card">Credit / Debit Card</option>
+                        <option value="cash">Cash (pay at the host desk)</option>
+                    </select>
+                </div>
+                <button type="submit" class="btn-primary">Create Account &amp; Continue</button>
+            </form>
+            <small id="customer-register-error" class="error-text hidden"></small>
+            <p class="auth-switch-text">Already have an account? <button id="show-customer-signin-btn" type="button" class="auth-switch-btn">Sign In</button></p>
+        </div>
+
+        <div id="customer-signin-box" class="login-subbox hidden">
+            <h4>Sign In</h4>
+            <p>Sign in with the email address and password you used to create your account.</p>
+            <form id="customer-signin-form" class="customer-account-form">
+                <div>
+                    <label class="field-label" for="signin-email">Email Address</label>
+                    <input id="signin-email" type="email" autocomplete="email" required>
+                </div>
+                <div>
+                    <label class="field-label" for="signin-password">Password</label>
+                    <input id="signin-password" type="password" autocomplete="current-password" required>
+                </div>
+                <button type="submit" class="btn-primary">Sign In &amp; Continue</button>
+            </form>
+            <small id="customer-signin-error" class="error-text hidden"></small>
+            <p class="auth-switch-text">New customer? <button id="show-customer-register-btn" type="button" class="auth-switch-btn">Create Account</button></p>
+        </div>
+
+        <div id="customer-login-box" class="login-subbox hidden">
+            <h4>Scan Parking Space QR</h4>
+            <p id="customer-scan-account">Your saved license plate will be used automatically. Point the camera at the QR code attached to your parking space.</p>
+            <video id="qr-scanner-video" class="qr-scanner-video hidden" playsinline muted aria-label="Camera preview for QR scanning"></video>
+            <canvas id="qr-scanner-canvas" class="hidden"></canvas>
+            <div class="box-footer-actions">
+                <button id="start-qr-scan-btn" class="btn-primary">Start Camera Scan</button>
+                <button id="stop-qr-scan-btn" class="btn-outline hidden">Stop Camera</button>
+            </div>
+            <small id="qr-error" class="error-text hidden">Point the camera at a valid parking space QR code.</small>
+        </div>
+
+        <!-- HOST PIN KUTUSU / HOST PIN ENTRY -->
+        <div id="host-login-box" class="login-subbox hidden">
+            <h4>Host Verification</h4>
+            <p>Enter the host PIN to manage the map (default: <strong>1234</strong>).</p>
+            <div class="input-row">
+                <input type="password" id="host-pin-input" placeholder="PIN (1234)" maxlength="6">
+                <button id="host-login-submit" class="btn-primary">Sign In</button>
+            </div>
+            <small id="host-error" class="error-text hidden">Incorrect PIN.</small>
+        </div>
+    </section>
+
+    <!-- 2. EKRAN: MÜŞTERİ SÜRE SEÇİMİ & ÖDEME EKRANI (QR'A BAĞLI OTOMATİK YER) / SCREEN 2: CUSTOMER DURATION & PAYMENT -->
+    <section id="qr-payment-screen" class="screen-card center-box hidden">
+        <div id="payment-form-view">
+            <div class="qr-pill">QR Scanned · Space Matched</div>
+            <h2>Choose Duration &amp; Pay</h2>
+            <p class="subtitle">Your parking space is matched automatically to the scanned QR code.</p>
+
+            <div class="receipt-box">
+                <div class="receipt-row">
+                    <span>Scanned QR ID</span>
+                    <strong id="pay-qr-id">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>Matched Parking Space</span>
+                    <strong id="pay-spot-id" class="highlight-spot">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>Zone</span>
+                    <strong id="pay-zone">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>License Plate</span>
+                    <strong id="pay-plate">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>Payment Method</span>
+                    <strong id="pay-method">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>Entry Time</span>
+                    <strong id="pay-entry-time">—</strong>
+                </div>
+            </div>
+
+            <div class="duration-section">
+                <label class="field-label">How Long Will You Stay?</label>
+                <div class="duration-grid" id="duration-options">
+                    <button type="button" class="dur-btn active" data-minutes="60" data-price="50">
+                        <strong>1 Hour</strong>
+                        <span>₺50.00</span>
+                    </button>
+                    <button type="button" class="dur-btn" data-minutes="120" data-price="90">
+                        <strong>2 Hours</strong>
+                        <span>₺90.00</span>
+                    </button>
+                    <button type="button" class="dur-btn" data-minutes="240" data-price="160">
+                        <strong>4 Hours</strong>
+                        <span>₺160.00</span>
+                    </button>
+                    <button type="button" class="dur-btn" data-minutes="720" data-price="250">
+                        <strong>12 Hours</strong>
+                        <span>₺250.00</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="total-bar">
+                <span>Amount Due:</span>
+                <strong id="pay-total-price">₺50.00</strong>
+            </div>
+
+            <div class="payment-actions">
+                <button id="back-from-pay-btn" class="btn-outline">← Back</button>
+                <button id="complete-payment-btn" class="btn-success">Complete Payment</button>
+            </div>
+        </div>
+
+        <!-- ÖDEME TAMAMLANDI EKRANI / PAYMENT COMPLETION -->
+        <div id="payment-success-view" class="hidden">
+            <div class="success-circle">✓</div>
+            <h2>Payment Complete</h2>
+            <p class="subtitle">Your payment was received. Your parking space is now marked as <strong>Occupied</strong>.</p>
+
+            <div class="receipt-box">
+                <div class="receipt-row">
+                    <span>Payment Status</span>
+                    <strong class="paid-badge">PAID</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>QR / Parking Space</span>
+                    <strong id="done-qr-spot">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>License Plate</span>
+                    <strong id="done-plate">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>Payment Method</span>
+                    <strong id="done-payment-method">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>Duration Purchased</span>
+                    <strong id="done-duration">—</strong>
+                </div>
+                <div class="receipt-row">
+                    <span>Estimated End Time</span>
+                    <strong id="done-expire-time">—</strong>
+                </div>
+            </div>
+
+            <button id="view-map-after-pay-btn" class="btn-primary">View My Space on Map →</button>
+        </div>
+    </section>
+
+    <!-- 3. EKRAN: OTOPARK HARİTASI (CANLI DURUM & HOST MANUEL KONTROL) / SCREEN 3: LIVE PARKING MAP & HOST CONTROLS -->
+    <section id="map-screen" class="hidden">
+        <div id="host-summary" class="status-strip">
+            <div class="strip-item">
+                <span class="label">Total Spaces</span>
+                <strong id="total-spots">61</strong>
+            </div>
+            <div class="strip-item green-text">
+                <span class="label">Available</span>
+                <strong id="available-spots">—</strong>
+            </div>
+            <div class="strip-item red-text">
+                <span class="label">Occupied</span>
+                <strong id="occupied-spots">—</strong>
+            </div>
+            <div class="strip-item blue-text">
+                <span class="label">Accessible</span>
+                <strong id="disabled-spots">—</strong>
+            </div>
+        </div>
+
+        <div id="instruction-banner" class="instruction-banner"></div>
+
+        <div id="parking-section" class="parking-section">
+            <div class="map-wrapper">
+                <svg id="parking-map" viewBox="0 0 1400 780" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                        <pattern id="grass-bg" width="80" height="80" patternUnits="userSpaceOnUse">
+                            <rect width="80" height="80" fill="#467c3b"/>
+                            <circle cx="20" cy="25" r="24" fill="#3a6b31" opacity="0.6"/>
+                            <circle cx="60" cy="55" r="28" fill="#528a45" opacity="0.5"/>
+                        </pattern>
+
+                        <pattern id="solar-grid" width="22" height="18" patternUnits="userSpaceOnUse">
+                            <rect width="20" height="16" fill="#2c4459" stroke="#9fb1c1" stroke-width="1.2"/>
+                            <line x1="10" y1="0" x2="10" y2="16" stroke="#53728c" stroke-width="0.8"/>
+                            <line x1="0" y1="8" x2="20" y2="8" stroke="#53728c" stroke-width="0.8"/>
+                        </pattern>
+
+                        <filter id="drop-shadow" x="-10%" y="-10%" width="130%" height="130%">
+                            <feDropShadow dx="2" dy="4" stdDeviation="3" flood-color="#000000" flood-opacity="0.35"/>
+                        </filter>
+
+                        <g id="car-dark">
+                            <rect x="-11" y="-22" width="22" height="44" rx="5" fill="#2b3036" stroke="#15181b" stroke-width="1.5"/>
+                            <rect x="-8" y="-12" width="16" height="24" rx="3" fill="#444b54"/>
+                            <path d="M-8 -11 Q0 -15 8 -11 L7 -6 L-7 -6 Z" fill="#1b2228"/>
+                            <path d="M-7 8 L7 8 L8 12 Q0 14 -8 12 Z" fill="#1b2228"/>
+                        </g>
+                        <g id="car-white">
+                            <rect x="-11" y="-22" width="22" height="44" rx="5" fill="#f2f4f7" stroke="#9ba3ad" stroke-width="1.5"/>
+                            <rect x="-8" y="-12" width="16" height="24" rx="3" fill="#ffffff"/>
+                            <path d="M-8 -11 Q0 -15 8 -11 L7 -6 L-7 -6 Z" fill="#27313b"/>
+                            <path d="M-7 8 L7 8 L8 12 Q0 14 -8 12 Z" fill="#27313b"/>
+                        </g>
+                    </defs>
+
+                    <rect width="1400" height="780" fill="url(#grass-bg)"/>
+
+                    <g filter="url(#drop-shadow)">
+                        <path d="M0 0 H460 Q430 140 160 155 L0 120 Z" fill="#b7b2ae" stroke="#8f8a86" stroke-width="3"/>
+                        <path d="M0 0 H415 Q385 115 150 130 L0 100 Z" fill="none" stroke="#96918d" stroke-width="2"/>
+                        <path d="M0 0 H370 Q340 95 140 108 L0 80 Z" fill="none" stroke="#96918d" stroke-width="2"/>
+                        <path d="M0 0 H320 Q290 75 130 85 L0 60 Z" fill="none" stroke="#96918d" stroke-width="2"/>
+                        <path d="M0 0 H260 Q230 55 120 62 L0 40 Z" fill="#a8a39f" stroke="#85807c" stroke-width="2"/>
+                    </g>
+
+                    <path d="M45 140 Q35 450 85 680" fill="none" stroke="#a6c48a" stroke-width="24"/>
+                    <path d="M45 140 Q35 450 85 680" fill="none" stroke="#d5e3c8" stroke-width="14"/>
+                    <path d="M45 140 Q35 450 85 680" fill="none" stroke="#629450" stroke-width="2"/>
+
+                    <g filter="url(#drop-shadow)">
+                        <rect x="510" y="-10" width="890" height="175" rx="4" fill="#d3d7dc" stroke="#f0f2f5" stroke-width="6"/>
+                        <rect x="528" y="8" width="854" height="140" fill="#aeb5bd" stroke="#8f97a0" stroke-width="2"/>
+                        <rect x="540" y="16" width="80" height="122" fill="#cfd5dc" stroke="#8b939c" stroke-width="2"/>
+                        <rect x="556" y="24" width="46" height="106" fill="url(#solar-grid)"/>
+                        <rect x="632" y="16" width="245" height="122" fill="#cfd5dc" stroke="#8b939c" stroke-width="2"/>
+                        <rect x="642" y="24" width="225" height="65" fill="url(#solar-grid)"/>
+                        <rect x="642" y="94" width="120" height="36" fill="#99a2ac" stroke="#7d8690" stroke-width="1.5"/>
+                        <rect x="768" y="94" width="99" height="36" fill="url(#solar-grid)"/>
+                        <rect x="890" y="16" width="350" height="122" fill="#cfd5dc" stroke="#8b939c" stroke-width="2"/>
+                        <rect x="900" y="24" width="330" height="106" fill="url(#solar-grid)"/>
+                        <rect x="1252" y="16" width="115" height="122" fill="#cfd5dc" stroke="#8b939c" stroke-width="2"/>
+                        <rect x="1265" y="24" width="44" height="106" fill="url(#solar-grid)"/>
+                    </g>
+
+                    <g id="foliage-layer"></g>
+
+                    <path d="M168 258 H1265 V488 Q820 510 245 595 H168 Z" 
+                          fill="#7c8087" stroke="#d5d8de" stroke-width="4"/>
+
+                    <path d="M206 588 V655 H242 V594" fill="#7c8087"/>
+                    <path d="M206 585 V655 M242 585 V655" stroke="#ffffff" stroke-width="3.5" fill="none"/>
+                    <line x1="206" y1="646" x2="242" y2="646" stroke="#ffffff" stroke-width="2" stroke-dasharray="4,3"/>
+                    <path d="M224 615 V638 M219 632 L224 639 L229 632" stroke="#ffffff" stroke-width="2.5" fill="none"/>
+
+                    <g id="top-spaces"></g>
+                    <g id="diagonal-spaces"></g>
+                    <g id="bottom-spaces"></g>
+
+                    <g transform="translate(688, 398)">
+                        <rect x="0" y="0" width="36" height="36" rx="5" fill="#1c64d1" stroke="#ffffff" stroke-width="2"/>
+                        <text x="18" y="27" text-anchor="middle" fill="#ffffff" font-size="25" font-weight="bold">P</text>
+                    </g>
+                    <path d="M385 352 H355 L364 345 M355 352 L364 359" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                    <path d="M1065 390 H1095 L1086 383 M1095 390 L1086 397" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+
+                    <path d="M245 628 Q780 545 1400 508" fill="none" stroke="#85ad66" stroke-width="24"/>
+                    <path d="M0 688 Q210 685 450 645 Q880 572 1400 542" fill="none" stroke="#80848b" stroke-width="58"/>
+                    <path d="M0 660 Q210 657 450 617 Q880 544 1400 514" fill="none" stroke="#e4e7ec" stroke-width="2.5"/>
+                    <path d="M0 716 Q210 713 450 673 Q880 600 1400 570" fill="none" stroke="#e4e7ec" stroke-width="2.5"/>
+                    <path d="M0 688 Q210 685 450 645 Q880 572 1400 542" fill="none" stroke="#cfd4dc" stroke-width="2" stroke-dasharray="18,14"/>
+                    <g id="median-bushes"></g>
+
+                    <g filter="url(#drop-shadow)">
+                        <rect x="1310" y="330" width="95" height="175" fill="#cfd3d8" stroke="#f0f2f5" stroke-width="4"/>
+                        <rect x="1345" y="365" width="60" height="105" fill="#a8aeb5" stroke="#899098" stroke-width="2"/>
+                        <rect x="1265" y="355" width="45" height="28" fill="#b7bdc4"/>
+                    </g>
+                    <g filter="url(#drop-shadow)">
+                        <path d="M350 780 V745 H485 V715 H635 V665 H835 V780 Z" fill="#4b4f54" stroke="#e1e4e8" stroke-width="4"/>
+                        <path d="M500 725 H645 V675 H825 V705 H655 V745 H500 Z" fill="#b8bec6"/>
+                        <rect x="835" y="655" width="235" height="125" fill="#c7ccd1" stroke="#eef0f3" stroke-width="3"/>
+                        <rect x="1070" y="645" width="215" height="135" fill="#bfc5cb" stroke="#eef0f3" stroke-width="3"/>
+                        <rect x="1285" y="635" width="120" height="145" fill="#b5bbc2" stroke="#eef0f3" stroke-width="3"/>
+                    </g>
+                </svg>
+
+                <div class="floating-legend">
+                    <div class="legend-item"><span class="dot available"></span> Available</div>
+                    <div class="legend-item"><span class="dot occupied"></span> Occupied</div>
+                    <div class="legend-item"><span class="dot disabled">♿</span> Accessible</div>
+                    <div class="legend-item"><span class="dot unavailable"></span> Unavailable</div>
+                    <div id="reserved-map-legend" class="legend-item hidden"><span class="dot reserved"></span> Reserved</div>
+                    <div class="legend-item"><span class="solar-dot">⚡</span> Solar Charging</div>
+                    <div class="legend-divider"></div>
+                    <div class="legend-item"><span class="p-badge">P</span> Parking Area</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SEÇİLİ PARK YERİ DETAY / HOST KONTROL PANELİ / SELECTED SPACE DETAILS & HOST CONTROLS -->
+        <div id="spot-detail-panel" class="action-panel">
+            <div class="panel-info">
+                <span id="detail-badge" class="tag">Parking Space Details</span>
+                <h3 id="detail-title">Select a parking space</h3>
+                <p id="detail-desc">View the QR code, license plate, and parking duration.</p>
+            </div>
+
+            <div id="host-controls" class="host-controls hidden">
+                <button class="status-btn available" data-set-status="available">✓ Set Available</button>
+                <button class="status-btn occupied" data-set-status="occupied">🚗 Set Occupied</button>
+                <button class="status-btn unavailable" data-set-status="unavailable">✕ Close Space</button>
+                <button id="reset-demo-btn" class="btn-outline">Reset Demo</button>
+            </div>
+            <form id="host-plate-form" class="host-plate-form hidden">
+                <label id="host-plate-prompt" class="field-label" for="host-plate-input">Enter the vehicle license plate</label>
+                <div class="input-row">
+                    <input id="host-plate-input" type="text" maxlength="12" placeholder="e.g. 34 ABC 123" required>
+                    <button id="host-plate-confirm" type="submit" class="btn-primary">Set Occupied</button>
+                    <button id="host-plate-cancel" type="button" class="btn-outline">Cancel</button>
+                </div>
+                <small id="host-plate-error" class="error-text hidden">Enter a valid license plate.</small>
+            </form>
+        </div>
+
+        <details id="vehicle-admin-panel" class="admin-panel">
+            <summary>Vehicle Management · Admin</summary>
+            <div class="admin-panel-content">
+                <p>Add vehicle plates for testing or remove them from the registered vehicle list.</p>
+                <form id="vehicle-admin-form" class="admin-vehicle-form">
+                    <div>
+                        <label for="admin-vehicle-plate" class="field-label">Vehicle License Plate</label>
+                        <input id="admin-vehicle-plate" type="text" maxlength="12" placeholder="e.g. 34 ABC 123" required>
+                    </div>
+                    <button type="submit" class="btn-primary">Add Vehicle</button>
+                </form>
+                <p id="vehicle-admin-feedback" class="customer-feedback hidden" role="status"></p>
+                <div id="admin-vehicle-list" class="admin-vehicle-list"></div>
+                <h3>Support Requests</h3>
+                <div id="admin-support-list" class="admin-vehicle-list"></div>
+            </div>
+        </details>
+
+        <div id="customer-dashboard" class="customer-dashboard hidden">
+            <section id="customer-home-panel" class="customer-tab-panel">
+                <article class="customer-card">
+                    <div class="customer-card-heading">
+                        <div>
+                            <span class="customer-eyebrow">MY PARKING</span>
+                            <h2>Current Parking Status</h2>
+                        </div>
+                        <span id="customer-parking-status" class="customer-status-tag">No Active Parking</span>
+                    </div>
+                    <div id="current-parking-details" class="customer-empty-state">
+                        You have no active parking session.
+                    </div>
+                    <button id="end-current-parking-btn" class="btn-outline hidden">End Parking</button>
+                    <p id="customer-action-feedback" class="customer-feedback hidden" role="status"></p>
+                </article>
+
+                <article class="customer-card">
+                    <div class="customer-card-heading">
+                        <div>
+                            <span class="customer-eyebrow">RESERVE YOUR SPACE</span>
+                            <h2>Reservation</h2>
+                        </div>
+                        <span class="customer-reservation-icon" aria-hidden="true">⌖</span>
+                    </div>
+                    <p id="reservation-message" class="customer-card-description">
+                        Select an available parking space on the map to reserve it.
+                    </p>
+                    <div class="reservation-selection">
+                        <span>Selected Space</span>
+                        <strong id="reservation-selected-spot">None selected</strong>
+                    </div>
+                    <div class="customer-actions">
+                        <button id="reserve-spot-btn" class="btn-primary" disabled>Reserve Space</button>
+                        <button id="cancel-reservation-btn" class="btn-outline" disabled>Cancel Reservation</button>
+                    </div>
+                </article>
+
+                <article class="customer-card">
+                    <div class="customer-card-heading">
+                        <div>
+                            <span class="customer-eyebrow">SOLAR POWER</span>
+                            <h2>Solar Charging Spaces</h2>
+                        </div>
+                        <span class="customer-reservation-icon" aria-hidden="true">☀</span>
+                    </div>
+                    <p class="customer-card-description">The four spaces at the upper-right of the parking area support solar charging.</p>
+                    <div id="customer-solar-list" class="solar-station-list"></div>
+                </article>
+            </section>
+
+            <section id="customer-penalties-panel" class="customer-tab-panel hidden">
+                <article class="customer-card">
+                    <div class="customer-card-heading">
+                        <div>
+                            <span class="customer-eyebrow">PAYMENT TRACKING</span>
+                            <h2>My Fines</h2>
+                        </div>
+                        <span class="customer-reservation-icon" aria-hidden="true">₺</span>
+                    </div>
+                    <div id="customer-fines-list" class="customer-record-list"></div>
+                </article>
+            </section>
+
+            <section id="customer-history-panel" class="customer-tab-panel hidden">
+                <article class="customer-card">
+                    <div class="customer-card-heading">
+                        <div>
+                            <span class="customer-eyebrow">RECENT ACTIVITY</span>
+                            <h2>Parking History</h2>
+                        </div>
+                        <span class="customer-reservation-icon" aria-hidden="true">◷</span>
+                    </div>
+                    <div id="customer-history-list" class="customer-record-list"></div>
+                </article>
+            </section>
+
+            <section id="customer-account-panel" class="customer-tab-panel hidden">
+                <article class="customer-card">
+                    <div class="customer-card-heading">
+                        <div>
+                            <span class="customer-eyebrow">ACCOUNT DETAILS</span>
+                            <h2>My Account</h2>
+                        </div>
+                        <span class="customer-reservation-icon" aria-hidden="true">●</span>
+                    </div>
+                    <form id="customer-account-form" class="customer-account-form">
+                        <div>
+                            <label for="account-first-name" class="field-label">First Name</label>
+                            <input id="account-first-name" type="text" maxlength="40" autocomplete="given-name" required>
+                        </div>
+                        <div>
+                            <label for="account-last-name" class="field-label">Last Name</label>
+                            <input id="account-last-name" type="text" maxlength="40" autocomplete="family-name" required>
+                        </div>
+                        <div>
+                            <label for="account-payment-method" class="field-label">Payment Method</label>
+                            <select id="account-payment-method" class="form-select">
+                                <option value="card">Credit / Debit Card</option>
+                                <option value="cash">Cash (pay at the host desk)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="account-email" class="field-label">Email Address</label>
+                            <input id="account-email" type="email" autocomplete="email" required>
+                        </div>
+                        <div>
+                            <label for="account-plate-input" class="field-label">Vehicle License Plate</label>
+                            <input id="account-plate-input" type="text" maxlength="12" autocomplete="off" required>
+                        </div>
+                        <button type="submit" class="btn-primary">Save Details</button>
+                    </form>
+                    <p id="account-feedback" class="customer-feedback hidden" role="status"></p>
+                    <button id="customer-logout-btn" class="btn-outline">Sign Out</button>
+                </article>
+                <article class="customer-card">
+                    <div class="customer-card-heading">
+                        <div>
+                            <span class="customer-eyebrow">HELP</span>
+                            <h2>Support</h2>
+                        </div>
+                        <span class="customer-reservation-icon" aria-hidden="true">?</span>
+                    </div>
+                    <form id="customer-support-form" class="customer-support-form">
+                        <label for="support-message" class="field-label">How can we help?</label>
+                        <textarea id="support-message" maxlength="500" rows="4" placeholder="Enter your question or request..." required></textarea>
+                        <button type="submit" class="btn-primary">Submit Support Request</button>
+                    </form>
+                    <p class="customer-card-description">In this demo, requests are stored on this device and shown in the admin panel.</p>
+                    <div id="customer-support-list" class="customer-record-list"></div>
+                </article>
+            </section>
+        </div>
+
+        <nav id="customer-bottom-nav" class="customer-bottom-nav hidden" aria-label="Customer navigation">
+            <button type="button" class="customer-nav-btn active" data-customer-tab="home" aria-current="page">
+                <span class="customer-nav-icon" aria-hidden="true">⌂</span>
+                <span>Home</span>
+            </button>
+            <button type="button" class="customer-nav-btn" data-customer-tab="penalties">
+                <span class="customer-nav-icon" aria-hidden="true">₺</span>
+                <span>Fines</span>
+            </button>
+            <button type="button" class="customer-nav-btn" data-customer-tab="history">
+                <span class="customer-nav-icon" aria-hidden="true">◷</span>
+                <span>History</span>
+            </button>
+            <button type="button" class="customer-nav-btn" data-customer-tab="account">
+                <span class="customer-nav-icon" aria-hidden="true">●</span>
+                <span>Account</span>
+            </button>
+        </nav>
+    </section>
+
+    <!-- 4. EKRAN: ÇIKIŞ KAMERASI SÜRE & CEZA KONTROLÜ / SCREEN 4: EXIT CAMERA TIME & FINE CHECK -->
+    <section id="exit-check-screen" class="screen-card center-box hidden">
+        <div class="qr-pill">Exit Gate · Plate Scanned Again</div>
+        <h2>Exit Time &amp; Fine Check</h2>
+        <p class="subtitle">Compare the time spent in the parking area with the time paid for.</p>
+
+        <div class="login-subbox" style="margin-top: 0;">
+            <label class="field-label" for="exit-plate-input">License Plate Scanned at Exit</label>
+            <div class="input-row">
+                <input type="text" id="exit-plate-input" placeholder="e.g. 34 ABC 123" maxlength="12">
+                <button id="check-exit-btn" class="btn-primary">Check Duration</button>
+            </div>
+
+            <div class="duration-section" style="margin-top: 14px;">
+                <label class="field-label">Simulated Parking Duration for Testing (Minutes)</label>
+                <div class="quick-plates">
+                    <button type="button" class="chip-btn sim-stay-btn" data-mins="45">45 min (Within Paid Time)</button>
+                    <button type="button" class="chip-btn sim-stay-btn" data-mins="60">60 min (Exact Limit)</button>
+                    <button type="button" class="chip-btn sim-stay-btn" data-mins="95">95 min (35 min Over / Fine)</button>
+                    <button type="button" class="chip-btn sim-stay-btn" data-mins="180">180 min (2 Hours Over / Fine)</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="exit-result-box" class="receipt-box hidden" style="margin-top: 18px;"></div>
+
+        <div class="payment-actions" style="justify-content: flex-start; margin-top: 12px;">
+            <button id="close-exit-check-btn" class="btn-outline">← Back</button>
+        </div>
+    </section>
+
+</div>
+
+<script src="node_modules/jsqr/dist/jsQR.js"></script>
+<script src="js/script.js"></script>
+</body>
+</html>

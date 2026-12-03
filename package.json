@@ -1,0 +1,8 @@
+{
+  "name": "frontend-smartparking",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "jsqr": "^1.4.0"
+  }
+}
