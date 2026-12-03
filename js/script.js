@@ -173,8 +173,10 @@ function loadStoredArray(key, label) {
 function saveStoredValue(key, value, label) {
     try {
         localStorage.setItem(key, JSON.stringify(value));
+        return true;
     } catch (e) {
         console.warn(`${label} data could not be saved:`, e);
+        return false;
     }
 }
 
@@ -209,7 +211,7 @@ function saveCustomerProfile() {
 }
 
 function saveCustomerAccounts() {
-    saveStoredValue(ACCOUNTS_STORAGE_KEY, customerAccounts, "Accounts");
+    return saveStoredValue(ACCOUNTS_STORAGE_KEY, customerAccounts, "Accounts");
 }
 
 function createPasswordSalt() {
@@ -1140,7 +1142,10 @@ document.getElementById("customer-register-form").addEventListener("submit", asy
             paymentMethod: document.getElementById("register-payment-method").value
         };
         customerAccounts.push({ ...customerProfile, passwordSalt, passwordHash });
-        saveCustomerAccounts();
+        if (!saveCustomerAccounts()) {
+            customerAccounts.pop();
+            throw new Error("Account data could not be saved on this device. Check your browser storage settings and try again.");
+        }
         saveCustomerProfile();
         errorElement.classList.add("hidden");
         continueCustomerSession();
