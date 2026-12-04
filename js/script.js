@@ -1014,6 +1014,8 @@ function showCustomerScanner() {
 
 function continueCustomerSession() {
     showCustomerScanner();
+    currentRole = "customer";
+    enterMapView("customer");
     if (pendingQrCode) {
         const qrCode = pendingQrCode;
         pendingQrCode = null;
@@ -1385,8 +1387,14 @@ document.querySelectorAll(".dur-btn").forEach(btn => {
 });
 
 document.getElementById("back-from-pay-btn").addEventListener("click", () => {
-    document.getElementById("open-exit-check-btn").classList.remove("hidden");
-    showOnlyScreen(roleScreen);
+    if (customerAuthenticated) {
+        activeQrId = null;
+        activeSpotId = null;
+        enterMapView("customer");
+    } else {
+        document.getElementById("open-exit-check-btn").classList.remove("hidden");
+        showOnlyScreen(roleScreen);
+    }
 });
 
 // Ödemeyi Tamamla -> QR'a Bağlı Park Yerini Otomatik DOLU Yap ve "Ödendi" Göster / Complete payment -> mark the matched space occupied and show payment confirmation
@@ -1942,6 +1950,9 @@ function runExitPenaltyCheck(overrideMinutes = null) {
 
 // URL'de ?qr=P06 gibi parametre varsa üyelikten sonra o QR akışına geç. / If the URL has a ?qr=P06 parameter, continue with it after membership.
 (function initFromUrlQr() {
+    const customerLoginBox = document.getElementById("customer-login-box");
+    const customerHomePanel = document.getElementById("customer-home-panel");
+    customerHomePanel.insertBefore(customerLoginBox, customerHomePanel.children[1]);
     renderLandscaping();
     renderMap();
 
