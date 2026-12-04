@@ -9,6 +9,16 @@ const VEHICLES_STORAGE_KEY = `${STORAGE_KEY}_vehicles`;
 const SUPPORT_STORAGE_KEY = `${STORAGE_KEY}_support`;
 const PENALTY_PER_HOUR = 60; // Süre aşımı ceza ücreti (saat başı ₺60) / Overstay fine per hour (₺60)
 const PASSWORD_HASH_ITERATIONS = 120000;
+const TEST_ACCOUNT_PASSWORD = "12345678";
+const TEST_ACCOUNT = {
+    firstName: "Test",
+    lastName: "Account",
+    email: "test@example.com",
+    plate: "34 TST 123",
+    paymentMethod: "card",
+    passwordSalt: "00112233445566778899aabbccddeeff",
+    passwordHash: "23b8e77d3286f365a7c119d157d39d7c9003b439e726a9a8797d6d251edb1c5b"
+};
 
 const rows = [
     { id: "top-spaces", prefix: "A", count: 27, startX: 174, startY: 264, w: 38, h: 64, stepX: 39.8 },
@@ -75,6 +85,12 @@ let customerAccounts = loadStoredArray(ACCOUNTS_STORAGE_KEY, "Accounts")
         && /^[a-f0-9]{64}$/i.test(account.passwordHash || "")
     )
     .map(account => ({ ...account, email: account.email.trim().toLowerCase() }));
+const testAccountIndex = customerAccounts.findIndex(account => account.email === TEST_ACCOUNT.email);
+if (testAccountIndex >= 0) {
+    customerAccounts[testAccountIndex] = TEST_ACCOUNT;
+} else {
+    customerAccounts.push(TEST_ACCOUNT);
+}
 let customerProfile = loadCustomerProfile();
 let vehicleRegistry = loadStoredArray(VEHICLES_STORAGE_KEY, "Vehicle")
     .filter(vehicle => vehicle && typeof vehicle.plate === "string")
@@ -1103,6 +1119,11 @@ document.getElementById("register-plate").addEventListener("input", event => {
 
 document.getElementById("show-customer-signin-btn").addEventListener("click", showCustomerSignIn);
 document.getElementById("show-customer-register-btn").addEventListener("click", showCustomerRegistration);
+document.getElementById("test-account-login-btn").addEventListener("click", () => {
+    document.getElementById("signin-email").value = TEST_ACCOUNT.email;
+    document.getElementById("signin-password").value = TEST_ACCOUNT_PASSWORD;
+    document.getElementById("customer-signin-form").requestSubmit();
+});
 
 document.getElementById("customer-register-form").addEventListener("submit", async event => {
     event.preventDefault();
