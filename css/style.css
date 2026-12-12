@@ -618,7 +618,7 @@ button {
     align-items: center;
 }
 
-.host-plate-form input {
+.host-plate-form input:not([type="radio"]) {
     flex: 1 1 220px;
     min-width: 0;
     background: #0e192b;
@@ -630,9 +630,64 @@ button {
     text-transform: uppercase;
 }
 
-.host-plate-form input:focus {
+.host-plate-form input:not([type="radio"]):focus {
     outline: none;
     border-color: #37a8ff;
+}
+
+.host-entry-modes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 10px 0 12px;
+}
+
+.host-entry-mode {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+    background: #0e192b;
+    border: 1px solid #3c567d;
+    border-radius: 10px;
+    color: #e7eef9;
+    cursor: pointer;
+}
+
+.host-entry-mode input[type="radio"] {
+    flex: 0 0 auto;
+    margin: 3px 0 0;
+    accent-color: #37a8ff;
+}
+
+.host-entry-mode span,
+.host-entry-mode small {
+    display: block;
+}
+
+.host-entry-mode strong {
+    font-size: 13px;
+}
+
+.host-entry-mode small {
+    margin-top: 4px;
+    color: #a3b5d1;
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.host-entry-mode:has(input:checked) {
+    border-color: #37a8ff;
+    box-shadow: 0 0 0 1px #37a8ff33;
+}
+
+.host-entry-time {
+    max-width: 340px;
+    margin-bottom: 10px;
+}
+
+.host-entry-time input {
+    width: 100%;
 }
 
 .status-btn {
@@ -1074,6 +1129,12 @@ button {
     margin-top: 8px;
 }
 
+.camera-export-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
 .admin-vehicle-form {
     display: grid;
     grid-template-columns: minmax(180px, 1fr) auto;
@@ -1262,6 +1323,10 @@ button {
 
     .host-controls {
         width: 100%;
+    }
+
+    .host-entry-modes {
+        grid-template-columns: 1fr;
     }
 
     .status-btn {

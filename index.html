@@ -86,7 +86,7 @@
                 <div>
                     <label class="field-label" for="register-payment-method">Payment Method</label>
                     <select id="register-payment-method" class="form-select">
-                        <option value="card">Credit / Debit Card</option>
+                        <option value="card">Credit / Debit Card (demo record only)</option>
                         <option value="cash">Cash (pay at the host desk)</option>
                     </select>
                 </div>
@@ -110,8 +110,6 @@
                 </div>
                 <button type="submit" class="btn-primary">Sign In &amp; Continue</button>
             </form>
-            <p class="auth-switch-text">Test account: <strong>test@example.com</strong> / <strong>12345678</strong></p>
-            <button id="test-account-login-btn" type="button" class="btn-outline">Sign In with Test Account</button>
             <small id="customer-signin-error" class="error-text hidden"></small>
             <p class="auth-switch-text">New customer? <button id="show-customer-register-btn" type="button" class="auth-switch-btn">Create Account</button></p>
         </div>
@@ -144,8 +142,9 @@
     <section id="qr-payment-screen" class="screen-card center-box hidden">
         <div id="payment-form-view">
             <div class="qr-pill">QR Scanned · Space Matched</div>
-            <h2>Choose Duration &amp; Pay</h2>
+            <h2>Choose Duration &amp; Confirm</h2>
             <p class="subtitle">Your parking space is matched automatically to the scanned QR code.</p>
+            <p class="customer-card-description">This demo records the payment method but does not charge cards online.</p>
 
             <div class="receipt-box">
                 <div class="receipt-row">
@@ -203,20 +202,20 @@
 
             <div class="payment-actions">
                 <button id="back-from-pay-btn" class="btn-outline">← Back</button>
-                <button id="complete-payment-btn" class="btn-success">Complete Payment</button>
+                <button id="complete-payment-btn" class="btn-success">Start Parking</button>
             </div>
         </div>
 
         <!-- ÖDEME TAMAMLANDI EKRANI / PAYMENT COMPLETION -->
         <div id="payment-success-view" class="hidden">
             <div class="success-circle">✓</div>
-            <h2>Payment Complete</h2>
-            <p class="subtitle">Your payment was received. Your parking space is now marked as <strong>Occupied</strong>.</p>
+            <h2>Parking Session Started</h2>
+            <p class="subtitle">Your parking session and selected payment method were recorded by the backend. Card payments are not charged online in this demo.</p>
 
             <div class="receipt-box">
                 <div class="receipt-row">
-                    <span>Payment Status</span>
-                    <strong class="paid-badge">PAID</strong>
+                    <span>Session Status</span>
+                    <strong class="paid-badge">ACTIVE</strong>
                 </div>
                 <div class="receipt-row">
                     <span>QR / Parking Space</span>
@@ -397,13 +396,27 @@
                 <button class="status-btn available" data-set-status="available">✓ Set Available</button>
                 <button class="status-btn occupied" data-set-status="occupied">🚗 Set Occupied</button>
                 <button class="status-btn unavailable" data-set-status="unavailable">✕ Close Space</button>
-                <button id="reset-demo-btn" class="btn-outline">Reset Demo</button>
+                <button id="reset-demo-btn" class="btn-outline">Reload Parking Data</button>
             </div>
             <form id="host-plate-form" class="host-plate-form hidden">
                 <label id="host-plate-prompt" class="field-label" for="host-plate-input">Enter the vehicle license plate</label>
+                <div class="host-entry-modes" role="radiogroup" aria-label="How the vehicle entered">
+                    <label class="host-entry-mode">
+                        <input type="radio" name="host-entry-mode" value="camera" checked>
+                        <span><strong>Camera already read the plate</strong><small>Assign this vehicle to the selected cell; do not add another camera read.</small></span>
+                    </label>
+                    <label class="host-entry-mode">
+                        <input type="radio" name="host-entry-mode" value="pre-arrival">
+                        <span><strong>Vehicle was parked before camera logging</strong><small>Record its manually known entry time and add a manual entry to the log.</small></span>
+                    </label>
+                </div>
+                <div id="host-entry-time-row" class="host-entry-time hidden">
+                    <label for="host-entry-time" class="field-label">Entry time (Istanbul)</label>
+                    <input id="host-entry-time" type="datetime-local" step="60">
+                </div>
                 <div class="input-row">
                     <input id="host-plate-input" type="text" maxlength="12" placeholder="e.g. 34 ABC 123" required>
-                    <button id="host-plate-confirm" type="submit" class="btn-primary">Set Occupied</button>
+                    <button id="host-plate-confirm" type="submit" class="btn-primary">Assign to Cell</button>
                     <button id="host-plate-cancel" type="button" class="btn-outline">Cancel</button>
                 </div>
                 <small id="host-plate-error" class="error-text hidden">Enter a valid license plate.</small>
@@ -423,6 +436,13 @@
                 </form>
                 <p id="vehicle-admin-feedback" class="customer-feedback hidden" role="status"></p>
                 <div id="admin-vehicle-list" class="admin-vehicle-list"></div>
+                <h3>Camera Plate Logs</h3>
+                <p>Download recorded camera reads and entry/exit visits as CSV files for Excel or later analysis. Manual pre-arrival entries are included.</p>
+                <div class="camera-export-actions">
+                    <button id="download-camera-events-btn" type="button" class="btn-outline">Download All Plate Reads</button>
+                    <button id="download-camera-visits-btn" type="button" class="btn-outline">Download Entry/Exit Visits</button>
+                </div>
+                <p id="camera-export-feedback" class="customer-feedback hidden" role="status"></p>
                 <h3>Support Requests</h3>
                 <div id="admin-support-list" class="admin-vehicle-list"></div>
             </div>
@@ -526,7 +546,7 @@
                         <div>
                             <label for="account-payment-method" class="field-label">Payment Method</label>
                             <select id="account-payment-method" class="form-select">
-                                <option value="card">Credit / Debit Card</option>
+                                <option value="card">Credit / Debit Card (demo record only)</option>
                                 <option value="cash">Cash (pay at the host desk)</option>
                             </select>
                         </div>
@@ -556,7 +576,7 @@
                         <textarea id="support-message" maxlength="500" rows="4" placeholder="Enter your question or request..." required></textarea>
                         <button type="submit" class="btn-primary">Submit Support Request</button>
                     </form>
-                    <p class="customer-card-description">In this demo, requests are stored on this device and shown in the admin panel.</p>
+                    <p class="customer-card-description">Your request is sent to the parking support team.</p>
                     <div id="customer-support-list" class="customer-record-list"></div>
                 </article>
             </section>
@@ -609,13 +629,15 @@
         <div id="exit-result-box" class="receipt-box hidden" style="margin-top: 18px;"></div>
 
         <div class="payment-actions" style="justify-content: flex-start; margin-top: 12px;">
+            <button id="confirm-exit-btn" class="btn-primary hidden" type="button">Confirm Exit &amp; Free Space</button>
             <button id="close-exit-check-btn" class="btn-outline">← Back</button>
         </div>
     </section>
 
 </div>
 
-<script src="node_modules/jsqr/dist/jsQR.js"></script>
-<script src="js/script.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="js/api.js?v=20261212-host-downloads"></script>
+<script src="js/script.js?v=20261212-host-downloads"></script>
 </body>
 </html>

@@ -1,24 +1,5 @@
 const svgNS = "http://www.w3.org/2000/svg";
-const HOST_PIN = "1234";
-const STORAGE_KEY = "okan_smart_parking_qr_v2";
-const HISTORY_STORAGE_KEY = `${STORAGE_KEY}_history`;
-const FINES_STORAGE_KEY = `${STORAGE_KEY}_fines`;
-const PROFILE_STORAGE_KEY = `${STORAGE_KEY}_profile`;
-const ACCOUNTS_STORAGE_KEY = `${STORAGE_KEY}_accounts`;
-const VEHICLES_STORAGE_KEY = `${STORAGE_KEY}_vehicles`;
-const SUPPORT_STORAGE_KEY = `${STORAGE_KEY}_support`;
-const PENALTY_PER_HOUR = 60; // Süre aşımı ceza ücreti (saat başı ₺60) / Overstay fine per hour (₺60)
-const PASSWORD_HASH_ITERATIONS = 120000;
-const TEST_ACCOUNT_PASSWORD = "12345678";
-const TEST_ACCOUNT = {
-    firstName: "Test",
-    lastName: "Account",
-    email: "test@example.com",
-    plate: "34 TST 123",
-    paymentMethod: "card",
-    passwordSalt: "00112233445566778899aabbccddeeff",
-    passwordHash: "23b8e77d3286f365a7c119d157d39d7c9003b439e726a9a8797d6d251edb1c5b"
-};
+let penaltyPerHour = 60; // Refreshed from the backend tariff endpoint.
 
 const rows = [
     { id: "top-spaces", prefix: "A", count: 27, startX: 174, startY: 264, w: 38, h: 64, stepX: 39.8 },
@@ -47,19 +28,12 @@ const QR_TO_SPOT = Object.fromEntries(ALL_SPOTS.map(s => [s.qrId, s.spotId]));
 const SPOT_TO_QR = Object.fromEntries(ALL_SPOTS.map(s => [s.spotId, s.qrId]));
 const LEGACY_SPOT_TO_ID = Object.fromEntries(ALL_SPOTS.map(s => [s.legacySpotId, s.spotId]));
 const LEGACY_QR_TO_SPOT = Object.fromEntries(ALL_SPOTS.map(s => [s.legacyQrId, s.spotId]));
-const SOLAR_SPOT_IDS = new Set(["P24", "P25", "P26", "P27"]);
 const FIXED_ACCESSIBLE_SPOT_IDS = new Set(["P37", "P38"]);
 
-const defaultOccupied = {
-    "P01": { car: "car-dark", plate: "34 ABC 101", paidMinutes: 120 },
-    "P05": { car: "car-white", plate: "34 DEF 202", paidMinutes: 60 },
-    "P28": { car: "car-dark", plate: "34 GHI 303", paidMinutes: 180 },
-    "P31": { car: "car-white", plate: "34 JKL 404", paidMinutes: 60 }
-};
-
-const defaultUnavailable = ["P36"];
 
 let currentRole = null; // "customer" | "host" / Current role: customer or host
+let hostToken = null;
+let customerToken = getStoredCustomerToken();
 let activeQrId = null;
 let activeSpotId = null;
 let activePlate = "";
@@ -71,211 +45,148 @@ let qrScanLastFrame = 0;
 let selectedDurationMins = 60;
 let selectedDurationPrice = 50;
 let selectedMapSpotId = null;
-let parkingState = loadParkingState();
-let customerHistory = loadStoredArray(HISTORY_STORAGE_KEY, "History");
-let customerFines = loadStoredArray(FINES_STORAGE_KEY, "Fine");
-let customerAccounts = loadStoredArray(ACCOUNTS_STORAGE_KEY, "Accounts")
-    .filter(account =>
-        account
-        && typeof account.email === "string"
-        && typeof account.firstName === "string"
-        && typeof account.lastName === "string"
-        && typeof account.plate === "string"
-        && /^[a-f0-9]{32}$/i.test(account.passwordSalt || "")
-        && /^[a-f0-9]{64}$/i.test(account.passwordHash || "")
-    )
-    .map(account => ({ ...account, email: account.email.trim().toLowerCase() }));
-const testAccountIndex = customerAccounts.findIndex(account => account.email === TEST_ACCOUNT.email);
-if (testAccountIndex >= 0) {
-    customerAccounts[testAccountIndex] = TEST_ACCOUNT;
-} else {
-    customerAccounts.push(TEST_ACCOUNT);
-}
-let customerProfile = loadCustomerProfile();
-let vehicleRegistry = loadStoredArray(VEHICLES_STORAGE_KEY, "Vehicle")
-    .filter(vehicle => vehicle && typeof vehicle.plate === "string")
-    .map(vehicle => ({ ...vehicle, plate: vehicle.plate.trim().toUpperCase() }));
-let supportRequests = loadStoredArray(SUPPORT_STORAGE_KEY, "Support")
-    .filter(request => request && typeof request.message === "string" && typeof request.plate === "string");
+let parkingState = {};
+let activeSession = null;
+let currentReservation = null;
+let customerHistory = [];
+let customerFines = [];
+let customerProfile = { firstName: "", lastName: "", email: "", paymentMethod: "card", plate: "" };
+let vehicleRegistry = [];
+let supportRequests = [];
+let parkingPrices = { 60: 50, 120: 90, 240: 160, 720: 250 };
+let exitCheckResult = null;
 
-function buildDefaultState() {
-    const nowMs = Date.now();
-    const state = {};
-    ALL_SPOTS.forEach(({ spotId, qrId }) => {
-        if (defaultOccupied[spotId]) {
-            const info = defaultOccupied[spotId];
-            state[spotId] = {
-                qrId,
-                status: "occupied",
-                car: info.car,
-                plate: info.plate,
-                entryTimestamp: nowMs - 35 * 60 * 1000, // 35 dk önce girmiş varsayılan kayıt / Default session entered 35 minutes ago
-                paidMinutes: info.paidMinutes,
-                paidAmount: 50,
-                paidAt: nowMs - 30 * 60 * 1000
+// Parking, account, session and admin data are loaded from the backend.
+console.info("Smart Parking frontend: API integration build 20261212");
+async function loadParkingStateFromBackend() {
+    try {
+        const token = currentRole === "host" ? hostToken : customerToken;
+        const data = await getSpots(token);
+        if (!Array.isArray(data?.spots) || data.spots.length !== ALL_SPOTS.length) {
+            throw new Error("Backend returned an unexpected parking spot list.");
+        }
+
+        const nextState = {};
+        data.spots.forEach(spot => {
+            if (!SPOT_TO_QR[spot.id]) return;
+            nextState[spot.id] = {
+                qrId: spot.id,
+                status: spot.status,
+                accessible: Boolean(spot.accessible),
+                solarPowered: Boolean(spot.solarPowered),
+                updatedAt: spot.updatedAt,
+                plate: spot.plate || "",
+                entryTimestamp: spot.entryTimestamp ?? null,
+                paidMinutes: spot.paidMinutes ?? null,
+                reservedBy: spot.reservedBy || ""
             };
-        } else if (FIXED_ACCESSIBLE_SPOT_IDS.has(spotId)) {
-            state[spotId] = { qrId, status: "disabled" };
-        } else if (defaultUnavailable.includes(spotId)) {
-            state[spotId] = { qrId, status: "unavailable" };
-        } else {
-            state[spotId] = { qrId, status: "available" };
+        });
+
+        if (Object.keys(nextState).length !== ALL_SPOTS.length) {
+            throw new Error("Backend did not return all 61 parking spots.");
         }
-    });
-    return state;
-}
 
-function loadParkingState() {
-    try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-            const parsed = JSON.parse(saved);
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                console.warn("Storage could not be read: parking data has an invalid format.");
-                return buildDefaultState();
-            }
-            const state = buildDefaultState();
-            Object.entries(parsed).forEach(([savedSpotId, info]) => {
-                const spotId = LEGACY_SPOT_TO_ID[savedSpotId] || savedSpotId;
-                if (!SPOT_TO_QR[spotId] || !info || typeof info !== "object") return;
-                state[spotId] = {
-                    ...state[spotId],
-                    ...info,
-                    qrId: SPOT_TO_QR[spotId]
-                };
-                if (state[spotId].status === "disabled" && !FIXED_ACCESSIBLE_SPOT_IDS.has(spotId)) {
-                    state[spotId].status = "available";
-                }
-            });
-            FIXED_ACCESSIBLE_SPOT_IDS.forEach(spotId => {
-                state[spotId] = { qrId: SPOT_TO_QR[spotId], status: "disabled" };
-            });
-            return state;
+        if (activeSession?.spotId && nextState[activeSession.spotId]) {
+            nextState[activeSession.spotId] = { ...nextState[activeSession.spotId], ...activeSession };
         }
-    } catch (e) {
-        console.warn("Storage could not be read:", e);
-    }
-    return buildDefaultState();
-}
-
-function saveParkingState() {
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(parkingState));
-    } catch (e) {
-        console.warn("Storage could not be saved:", e);
-    }
-}
-
-function loadStoredArray(key, label) {
-    try {
-        const saved = localStorage.getItem(key);
-        if (!saved) return [];
-        const value = JSON.parse(saved);
-        if (Array.isArray(value)) {
-            return value.map(item => {
-                if (!item || typeof item !== "object" || !item.spotId) return item;
-                const spotId = LEGACY_SPOT_TO_ID[item.spotId] || item.spotId;
-                if (!SPOT_TO_QR[spotId]) return item;
-                return { ...item, spotId, qrId: SPOT_TO_QR[spotId] };
-            });
+        if (currentReservation?.active && currentReservation.spotId && nextState[currentReservation.spotId]) {
+            nextState[currentReservation.spotId] = {
+                ...nextState[currentReservation.spotId],
+                reservedBy: activePlate
+            };
         }
-        console.warn(`${label} data could not be read: expected a list.`);
-    } catch (e) {
-        console.warn(`${label} data could not be read:`, e);
-    }
-    return [];
-}
-
-function saveStoredValue(key, value, label) {
-    try {
-        localStorage.setItem(key, JSON.stringify(value));
+        parkingState = nextState;
+        renderMap();
+        if (selectedMapSpotId) updateDetailPanel(selectedMapSpotId);
         return true;
-    } catch (e) {
-        console.warn(`${label} data could not be saved:`, e);
+    } catch (error) {
+        console.error("Parking data could not be loaded from backend:", error);
+        parkingState = {};
+        renderMap();
+        document.getElementById("detail-title").textContent = "Parking data unavailable";
+        document.getElementById("detail-desc").textContent =
+            "Could not load parking statuses from the backend. Please check the API connection and refresh the page.";
         return false;
     }
 }
 
-function loadCustomerProfile() {
+async function refreshCustomerData() {
+    if (!customerToken) throw new Error("Customer session is missing. Please sign in again.");
+
+    const [activeResult, reservationResult, finesResult, historyResult, supportResult] = await Promise.all([
+        getActiveParking(customerToken),
+        getCurrentReservation(customerToken),
+        getCustomerFines(customerToken),
+        getParkingHistory(customerToken),
+        getSupportRequests(customerToken)
+    ]);
+    activeSession = activeResult?.active ? activeResult.session : null;
+    currentReservation = reservationResult?.active ? reservationResult : null;
+    customerFines = Array.isArray(finesResult?.fines) ? finesResult.fines : [];
+    customerHistory = Array.isArray(historyResult?.items) ? historyResult.items : [];
+    supportRequests = Array.isArray(supportResult?.requests) ? supportResult.requests : [];
+    await loadParkingStateFromBackend();
+    updateCustomerDashboard();
+}
+
+async function refreshHostAdminData() {
+    if (!hostToken) throw new Error("Host session is missing. Please sign in again.");
+    const [vehicleResult, supportResult] = await Promise.all([
+        getHostVehicles(hostToken),
+        getSupportRequests(hostToken)
+    ]);
+    vehicleRegistry = Array.isArray(vehicleResult?.vehicles) ? vehicleResult.vehicles : [];
+    supportRequests = Array.isArray(supportResult?.requests) ? supportResult.requests : [];
+    renderAdminVehicleList();
+    renderSupportRequests();
+}
+
+async function loadPricingFromBackend() {
+    const result = await getPricing();
+    const nextPrices = {};
+    (result?.prices || []).forEach(item => {
+        const minutes = Number(item.minutes);
+        const price = Number(item.price);
+        if (Number.isFinite(minutes) && Number.isFinite(price)) nextPrices[minutes] = price;
+    });
+    if (Object.keys(nextPrices).length) parkingPrices = nextPrices;
+    if (Number.isFinite(Number(result?.penaltyPerHour))) penaltyPerHour = Number(result.penaltyPerHour);
+
+    document.querySelectorAll(".dur-btn").forEach(button => {
+        const price = parkingPrices[Number(button.dataset.minutes)];
+        if (price === undefined) return;
+        button.dataset.price = String(price);
+        const priceElement = button.querySelector("span");
+        if (priceElement) priceElement.textContent = formatCurrency(price);
+    });
+    selectedDurationPrice = parkingPrices[selectedDurationMins] ?? selectedDurationPrice;
+    document.getElementById("pay-total-price").textContent = formatCurrency(selectedDurationPrice);
+}
+
+async function restoreCustomerSession() {
+    if (!customerToken) return false;
     try {
-        const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
-        if (saved) {
-            const profile = JSON.parse(saved);
-            if (profile && typeof profile === "object") {
-                return {
-                    firstName: typeof profile.firstName === "string" ? profile.firstName : "",
-                    lastName: typeof profile.lastName === "string" ? profile.lastName : "",
-                    email: typeof profile.email === "string" ? profile.email.trim().toLowerCase() : "",
-                    paymentMethod: profile.paymentMethod === "cash" ? "cash" : "card",
-                    plate: typeof profile.plate === "string" ? profile.plate.trim().toUpperCase() : ""
-                };
-            }
+        customerProfile = await getCustomerProfile(customerToken);
+        activePlate = (customerProfile.plate || "").trim().toUpperCase();
+        customerAuthenticated = true;
+        await refreshCustomerData();
+        return true;
+    } catch (error) {
+        if (error.status === 401) {
+            storeCustomerToken(null);
+            customerAuthenticated = false;
+            activePlate = "";
+            activeSession = null;
+            currentReservation = null;
         }
-    } catch (e) {
-        console.warn("Account details could not be read:", e);
-    }
-    return { firstName: "", lastName: "", email: "", paymentMethod: "card", plate: "" };
-}
-
-function saveCustomerProfile() {
-    saveStoredValue(PROFILE_STORAGE_KEY, customerProfile, "Account details");
-    const accountIndex = customerAccounts.findIndex(account => account.email === customerProfile.email);
-    if (accountIndex >= 0) {
-        customerAccounts[accountIndex] = { ...customerAccounts[accountIndex], ...customerProfile };
-        saveCustomerAccounts();
+        throw error;
     }
 }
 
-function saveCustomerAccounts() {
-    return saveStoredValue(ACCOUNTS_STORAGE_KEY, customerAccounts, "Accounts");
-}
-
-function createPasswordSalt() {
-    if (!window.crypto || !window.crypto.getRandomValues) {
-        throw new Error("Secure password storage is not available in this browser.");
-    }
-    return Array.from(window.crypto.getRandomValues(new Uint8Array(16)))
-        .map(value => value.toString(16).padStart(2, "0"))
-        .join("");
-}
-
-async function hashCustomerPassword(password, saltHex) {
-    if (!window.crypto || !window.crypto.subtle) {
-        throw new Error("Secure password storage is not available in this browser.");
-    }
-    const salt = new Uint8Array(saltHex.match(/.{2}/g).map(byte => parseInt(byte, 16)));
-    const key = await window.crypto.subtle.importKey(
-        "raw",
-        new TextEncoder().encode(password),
-        "PBKDF2",
-        false,
-        ["deriveBits"]
-    );
-    const bits = await window.crypto.subtle.deriveBits({
-        name: "PBKDF2",
-        salt,
-        iterations: PASSWORD_HASH_ITERATIONS,
-        hash: "SHA-256"
-    }, key, 256);
-    return Array.from(new Uint8Array(bits))
-        .map(value => value.toString(16).padStart(2, "0"))
-        .join("");
-}
-
-function saveCustomerHistory() {
-    saveStoredValue(HISTORY_STORAGE_KEY, customerHistory, "History");
-}
-
-function saveCustomerFines() {
-    saveStoredValue(FINES_STORAGE_KEY, customerFines, "Fine");
-}
-
-function saveVehicleRegistry() {
-    saveStoredValue(VEHICLES_STORAGE_KEY, vehicleRegistry, "Vehicle");
-}
-
-function saveSupportRequests() {
-    saveStoredValue(SUPPORT_STORAGE_KEY, supportRequests, "Support");
+function getTimestampValue(value) {
+    if (typeof value === "number") return value;
+    const parsed = Date.parse(value || "");
+    return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function getBottomCurve(index) {
@@ -300,6 +211,25 @@ function formatTime(ts) {
     return new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
+function getIstanbulDateTimeLocalValue(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Europe/Istanbul",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23"
+    }).formatToParts(date);
+    const part = type => parts.find(item => item.type === type)?.value || "00";
+    return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+
+function parseIstanbulDateTimeLocal(value) {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value || "")) return NaN;
+    return Date.parse(`${value}:00+03:00`);
+}
+
 function resolveQrSpot(rawCode) {
     let code = String(rawCode || "").trim();
     const queryMatch = code.match(/[?&]qr=([^&#]+)/i);
@@ -312,7 +242,8 @@ function resolveQrSpot(rawCode) {
     } else {
         try {
             const url = new URL(code);
-            code = url.searchParams.get("qr") || code;
+            const pathSpotMatch = url.pathname.match(/\/(?:spot\/)?([PQ]\d{1,3})\/?$/i);
+            code = url.searchParams.get("qr") || pathSpotMatch?.[1] || code;
         } catch {
             // QR içeriği düz park yeri kodu da olabilir. / QR payloads may be plain spot IDs rather than URLs.
         }
@@ -336,7 +267,7 @@ function resolveQrSpot(rawCode) {
 }
 
 function getPaymentMethodLabel(method = customerProfile.paymentMethod) {
-    return method === "cash" ? "Cash (pay at the host desk)" : "Credit / Debit Card";
+    return method === "cash" ? "Cash (pay at the host desk)" : "Credit / Debit Card (demo record only)";
 }
 
 function formatDateTime(ts) {
@@ -351,24 +282,17 @@ function formatDateTime(ts) {
 }
 
 function getCustomerParking() {
-    if (!activePlate) return null;
-    const activeSpot = activeSpotId ? parkingState[activeSpotId] : null;
-    if (activeSpot?.status === "occupied" && (activeSpot.plate || "").toUpperCase() === activePlate) {
-        return [activeSpotId, activeSpot];
-    }
-    return Object.entries(parkingState).find(([, info]) =>
-        info.status === "occupied" && (info.plate || "").toUpperCase() === activePlate
-    ) || null;
+    return activeSession?.spotId ? [activeSession.spotId, activeSession] : null;
 }
 
 function getCustomerReservation() {
-    if (!activePlate) return null;
-    return Object.entries(parkingState).find(([, info]) =>
-        info.status === "reserved" && (info.reservedBy || "").toUpperCase() === activePlate
-    ) || null;
+    return currentReservation?.active && currentReservation.spotId
+        ? [currentReservation.spotId, currentReservation]
+        : null;
 }
 
 function getExpiryTimestamp(info) {
+    if (Number(info.paidMinutes) === 0) return null;
     return info.expireTimestamp || (info.entryTimestamp || Date.now()) + (info.paidMinutes || 60) * 60000;
 }
 
@@ -404,7 +328,7 @@ function renderMap() {
         const container = document.getElementById(row.id);
         if (index === 0) container.innerHTML = "";
 
-        const spotInfo = parkingState[spotId] || { qrId, status: "available" };
+        const spotInfo = parkingState[spotId] || { qrId, status: "unavailable" };
         const group = document.createElementNS(svgNS, "g");
 
         let x = row.startX + index * row.stepX;
@@ -424,7 +348,7 @@ function renderMap() {
         const diagonalOffsetX = isDiagonalRow ? -row.h * Math.sin(angleRadians) : 0;
         const diagonalOffsetY = isDiagonalRow ? row.h * Math.cos(angleRadians) : 0;
         const isSelected = selectedMapSpotId === spotId || activeSpotId === spotId;
-        const isSolarPowered = SOLAR_SPOT_IDS.has(spotId);
+        const isSolarPowered = Boolean(spotInfo.solarPowered);
         group.setAttribute(
             "class",
             `parking-slot-group ${spotInfo.status} ${isSelected ? "selected" : ""} ${isSolarPowered ? "solar-powered" : ""}`
@@ -616,21 +540,19 @@ function renderCurrentParkingCard() {
     }
 
     const [spotId, info] = activeParking;
-    const remaining = getExpiryTimestamp(info) - Date.now();
-    const overdueMinutes = remaining < 0 ? Math.ceil(Math.abs(remaining) / 60000) : 0;
-    const estimatedPenalty = overdueMinutes > 0
-        ? Math.ceil(overdueMinutes / 60) * PENALTY_PER_HOUR
-        : 0;
+    const metered = Number(info.paidMinutes) > 0;
+    const remaining = metered ? getExpiryTimestamp(info) - Date.now() : null;
+    const estimatedPenalty = Number(info.estimatedPenalty || 0);
 
-    status.className = `customer-status-tag ${remaining > 0 ? "active" : "expired"}`;
-    status.textContent = remaining > 0 ? "Currently Parked" : "Time Expired";
+    status.className = `customer-status-tag ${!metered || remaining > 0 ? "active" : "expired"}`;
+    status.textContent = !metered || remaining > 0 ? "Currently Parked" : "Time Expired";
     details.className = "customer-info-grid";
     details.append(
         createCustomerInfoItem("Parking Space", spotId),
         createCustomerInfoItem("License Plate", info.plate || activePlate),
         createCustomerInfoItem("Entry Time", formatTime(info.entryTimestamp || info.paidAt)),
-        createCustomerInfoItem("Paid Duration", `${info.paidMinutes || 60} min`),
-        createCustomerInfoItem("Time Remaining", formatRemainingTime(remaining), remaining <= 0),
+        createCustomerInfoItem("Paid Duration", metered ? `${info.paidMinutes} min` : "No timed payment"),
+        createCustomerInfoItem("Time Remaining", metered ? formatRemainingTime(remaining) : "No time limit", metered && remaining <= 0),
         createCustomerInfoItem("Estimated Fine", formatCurrency(estimatedPenalty), estimatedPenalty > 0)
     );
     endButton.classList.remove("hidden");
@@ -686,15 +608,15 @@ function renderCustomerFines() {
     const list = document.getElementById("customer-fines-list");
     list.replaceChildren();
     const userFines = customerFines
-        .filter(fine => (fine.plate || "").toUpperCase() === activePlate)
-        .sort((a, b) => b.createdAt - a.createdAt);
+        .slice()
+        .sort((a, b) => getTimestampValue(b.createdAt) - getTimestampValue(a.createdAt));
     const activeParking = getCustomerParking();
 
     if (activeParking) {
         const [spotId, info] = activeParking;
-        const overdueMinutes = Math.ceil((Date.now() - getExpiryTimestamp(info)) / 60000);
+        const overdueMinutes = Number(info.overdueMinutes || 0);
         if (overdueMinutes > 0) {
-            const amount = Math.ceil(overdueMinutes / 60) * PENALTY_PER_HOUR;
+            const amount = Number(info.estimatedPenalty || 0);
             list.appendChild(createCustomerRecordCard(
                 `${spotId} · Estimated Fine`,
                 "Calculated at exit",
@@ -732,8 +654,8 @@ function renderCustomerHistory() {
     const list = document.getElementById("customer-history-list");
     list.replaceChildren();
     const userHistory = customerHistory
-        .filter(item => (item.plate || "").toUpperCase() === activePlate)
-        .sort((a, b) => (b.paidAt || b.entryTimestamp || 0) - (a.paidAt || a.entryTimestamp || 0));
+        .slice()
+        .sort((a, b) => getTimestampValue(b.entryTimestamp) - getTimestampValue(a.entryTimestamp));
 
     userHistory.forEach(item => {
         const paid = item.paidAmount ? formatCurrency(item.paidAmount) : "—";
@@ -743,7 +665,7 @@ function renderCustomerHistory() {
             `Payment: ${paid}`
         ];
         if (item.endedAt) details.push(`Exit: ${formatDateTime(item.endedAt)}`);
-        if (item.penaltyAmount > 0) details.push(`Fine: ${formatCurrency(item.penaltyAmount)}`);
+        if (item.overMinutes > 0) details.push(`Overtime: ${item.overMinutes} min`);
         list.appendChild(createCustomerRecordCard(
             `${item.spotId} · ${getZoneName(item.spotId)}`,
             getHistoryStatusLabel(item.status),
@@ -793,8 +715,11 @@ function getSupportStatusLabel(status) {
 function renderCustomerSolarSpots() {
     const list = document.getElementById("customer-solar-list");
     list.replaceChildren();
-    SOLAR_SPOT_IDS.forEach(spotId => {
-        const info = parkingState[spotId] || { status: "available" };
+    ALL_SPOTS
+        .map(({ spotId }) => spotId)
+        .filter(spotId => parkingState[spotId]?.solarPowered)
+        .forEach(spotId => {
+        const info = parkingState[spotId];
         const station = document.createElement("article");
         station.className = "solar-station";
         const details = document.createElement("div");
@@ -819,16 +744,10 @@ function renderAdminVehicleList() {
     const vehicles = vehicleRegistry.slice().sort((a, b) => a.plate.localeCompare(b.plate, "tr"));
 
     vehicles.forEach(vehicle => {
-        const activeSpot = Object.entries(parkingState).find(([, info]) =>
-            info.status === "occupied" && (info.plate || "").toUpperCase() === vehicle.plate
-        );
-        const reservedSpot = Object.entries(parkingState).find(([, info]) =>
-            info.status === "reserved" && (info.reservedBy || "").toUpperCase() === vehicle.plate
-        );
-        const status = activeSpot
-            ? `Parked · ${activeSpot[0]}`
-            : reservedSpot
-                ? `Reserved · ${reservedSpot[0]}`
+        const status = vehicle.currentStatus === "parked"
+            ? `Parked · ${vehicle.spotId}`
+            : vehicle.currentStatus === "reserved"
+                ? `Reserved · ${vehicle.spotId}`
                 : "Registered";
         const item = document.createElement("article");
         item.className = "admin-vehicle-item";
@@ -860,7 +779,7 @@ function renderSupportRequests() {
     customerList.replaceChildren();
     supportRequests
         .filter(request => (request.plate || "").toUpperCase() === activePlate)
-        .sort((a, b) => b.createdAt - a.createdAt)
+        .sort((a, b) => getTimestampValue(b.createdAt) - getTimestampValue(a.createdAt))
         .forEach(request => {
             customerList.appendChild(createCustomerRecordCard(
                 `Talep ${request.id}`,
@@ -873,7 +792,7 @@ function renderSupportRequests() {
     adminList.replaceChildren();
     supportRequests
         .slice()
-        .sort((a, b) => b.createdAt - a.createdAt)
+        .sort((a, b) => getTimestampValue(b.createdAt) - getTimestampValue(a.createdAt))
         .forEach(request => {
             const card = createCustomerRecordCard(
                 `${request.plate} · Talep ${request.id}`,
@@ -1012,14 +931,14 @@ function showCustomerScanner() {
     document.getElementById("customer-login-box").classList.remove("hidden");
 }
 
-function continueCustomerSession() {
+async function continueCustomerSession() {
     showCustomerScanner();
     currentRole = "customer";
     enterMapView("customer");
     if (pendingQrCode) {
         const qrCode = pendingQrCode;
         pendingQrCode = null;
-        handleScannedQr(qrCode);
+        await handleScannedQr(qrCode);
     }
 }
 
@@ -1091,16 +1010,25 @@ function scanQrFrame(timestamp) {
 }
 
 // Rol Seçim Kutuları / Role selection cards
-document.getElementById("btn-select-customer").addEventListener("click", () => {
+document.getElementById("btn-select-customer").addEventListener("click", async () => {
     document.getElementById("btn-select-customer").classList.add("active-choice");
     document.getElementById("btn-select-host").classList.remove("active-choice");
     document.getElementById("host-login-box").classList.add("hidden");
-    customerAuthenticated = false;
-    if (customerAccounts.length) {
-        showCustomerSignIn();
-    } else {
-        showCustomerRegistration();
+    if (customerToken) {
+        try {
+            await restoreCustomerSession();
+            await continueCustomerSession();
+            return;
+        } catch (error) {
+            customerAuthenticated = false;
+            showCustomerSignIn();
+            document.getElementById("customer-signin-error").textContent = error.message;
+            document.getElementById("customer-signin-error").classList.remove("hidden");
+            return;
+        }
     }
+    customerAuthenticated = false;
+    showCustomerSignIn();
 });
 
 document.getElementById("btn-select-host").addEventListener("click", () => {
@@ -1121,12 +1049,6 @@ document.getElementById("register-plate").addEventListener("input", event => {
 
 document.getElementById("show-customer-signin-btn").addEventListener("click", showCustomerSignIn);
 document.getElementById("show-customer-register-btn").addEventListener("click", showCustomerRegistration);
-document.getElementById("test-account-login-btn").addEventListener("click", () => {
-    document.getElementById("signin-email").value = TEST_ACCOUNT.email;
-    document.getElementById("signin-password").value = TEST_ACCOUNT_PASSWORD;
-    document.getElementById("customer-signin-form").requestSubmit();
-});
-
 document.getElementById("customer-register-form").addEventListener("submit", async event => {
     event.preventDefault();
     const firstName = document.getElementById("register-first-name").value.trim();
@@ -1146,32 +1068,25 @@ document.getElementById("customer-register-form").addEventListener("submit", asy
         errorElement.classList.remove("hidden");
         return;
     }
-    if (customerAccounts.some(account => account.email === email)) {
-        errorElement.textContent = "An account with this email already exists. Sign in instead.";
-        errorElement.classList.remove("hidden");
-        return;
-    }
-
     const submitButton = event.currentTarget.querySelector('button[type="submit"]');
     submitButton.disabled = true;
     try {
-        const passwordSalt = createPasswordSalt();
-        const passwordHash = await hashCustomerPassword(password, passwordSalt);
-        customerProfile = {
+        const result = await customerRegister({
             firstName,
             lastName,
             email,
             plate,
+            password,
             paymentMethod: document.getElementById("register-payment-method").value
-        };
-        customerAccounts.push({ ...customerProfile, passwordSalt, passwordHash });
-        if (!saveCustomerAccounts()) {
-            customerAccounts.pop();
-            throw new Error("Account data could not be saved on this device. Check your browser storage settings and try again.");
-        }
-        saveCustomerProfile();
+        });
+        storeCustomerToken(result.token);
+        customerProfile = result.user;
+        activePlate = (customerProfile.plate || "").trim().toUpperCase();
+        customerAuthenticated = true;
+        currentRole = "customer";
+        await refreshCustomerData();
         errorElement.classList.add("hidden");
-        continueCustomerSession();
+        await continueCustomerSession();
     } catch (error) {
         errorElement.textContent = `Could not create your account: ${error.message}`;
         errorElement.classList.remove("hidden");
@@ -1185,33 +1100,18 @@ document.getElementById("customer-signin-form").addEventListener("submit", async
     const email = document.getElementById("signin-email").value.trim().toLowerCase();
     const password = document.getElementById("signin-password").value;
     const errorElement = document.getElementById("customer-signin-error");
-    const account = customerAccounts.find(item => item.email === email);
-    if (!account) {
-        errorElement.textContent = "Email or password is incorrect.";
-        errorElement.classList.remove("hidden");
-        return;
-    }
-
     const submitButton = event.currentTarget.querySelector('button[type="submit"]');
     submitButton.disabled = true;
     try {
-        const passwordHash = await hashCustomerPassword(password, account.passwordSalt);
-        if (passwordHash !== account.passwordHash) {
-            errorElement.textContent = "Email or password is incorrect.";
-            errorElement.classList.remove("hidden");
-            return;
-        }
-
-        customerProfile = {
-            firstName: account.firstName,
-            lastName: account.lastName,
-            email: account.email,
-            paymentMethod: account.paymentMethod === "cash" ? "cash" : "card",
-            plate: (account.plate || "").trim().toUpperCase()
-        };
-        saveCustomerProfile();
+        const result = await customerLogin(email, password);
+        storeCustomerToken(result.token);
+        customerProfile = result.user;
+        activePlate = (customerProfile.plate || "").trim().toUpperCase();
+        customerAuthenticated = true;
+        currentRole = "customer";
+        await refreshCustomerData();
         errorElement.classList.add("hidden");
-        continueCustomerSession();
+        await continueCustomerSession();
     } catch (error) {
         errorElement.textContent = `Could not sign in: ${error.message}`;
         errorElement.classList.remove("hidden");
@@ -1223,77 +1123,114 @@ document.getElementById("customer-signin-form").addEventListener("submit", async
 document.getElementById("start-qr-scan-btn").addEventListener("click", startQrScanner);
 document.getElementById("stop-qr-scan-btn").addEventListener("click", stopQrScanner);
 
-document.getElementById("vehicle-admin-form").addEventListener("submit", event => {
+document.getElementById("vehicle-admin-form").addEventListener("submit", async event => {
     event.preventDefault();
     const plate = document.getElementById("admin-vehicle-plate").value.trim().toUpperCase();
     const feedback = document.getElementById("vehicle-admin-feedback");
     if (!plate) return;
-    if (vehicleRegistry.some(vehicle => vehicle.plate === plate)) {
-        feedback.textContent = `${plate} is already registered.`;
+    const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    try {
+        await addHostVehicle(plate, hostToken);
+        await refreshHostAdminData();
+        await loadParkingStateFromBackend();
+        document.getElementById("admin-vehicle-plate").value = "";
+        feedback.textContent = `${plate} was added to the vehicle list.`;
+        feedback.classList.remove("error", "hidden");
+    } catch (error) {
+        feedback.textContent = error.message;
         feedback.classList.add("error");
         feedback.classList.remove("hidden");
-        return;
+    } finally {
+        submitButton.disabled = false;
     }
-
-    vehicleRegistry.unshift({ plate, createdAt: Date.now() });
-    saveVehicleRegistry();
-    renderAdminVehicleList();
-    document.getElementById("admin-vehicle-plate").value = "";
-    feedback.textContent = `${plate} was added to the vehicle list.`;
-    feedback.classList.remove("error", "hidden");
 });
 
-document.getElementById("admin-vehicle-list").addEventListener("click", event => {
+document.getElementById("admin-vehicle-list").addEventListener("click", async event => {
     const removeButton = event.target.closest("[data-remove-vehicle]");
     if (!removeButton) return;
     const plate = removeButton.dataset.removeVehicle;
-    const isInUse = Object.values(parkingState).some(info =>
-        (info.status === "occupied" && (info.plate || "").toUpperCase() === plate)
-        || (info.status === "reserved" && (info.reservedBy || "").toUpperCase() === plate)
-    );
     const feedback = document.getElementById("vehicle-admin-feedback");
-    if (isInUse) {
-        feedback.textContent = `${plate} cannot be removed while it is parked or reserved.`;
+    removeButton.disabled = true;
+    try {
+        await removeHostVehicle(plate, hostToken);
+        await refreshHostAdminData();
+        feedback.textContent = `${plate} was removed from the vehicle list.`;
+        feedback.classList.remove("error", "hidden");
+    } catch (error) {
+        feedback.textContent = error.message;
+        feedback.classList.add("error");
+        feedback.classList.remove("hidden");
+    } finally {
+        removeButton.disabled = false;
+    }
+});
+
+async function downloadHostCameraCsv(button, downloadFn) {
+    const feedback = document.getElementById("camera-export-feedback");
+    if (!hostToken) {
+        feedback.textContent = "Host session expired. Please sign in again.";
         feedback.classList.add("error");
         feedback.classList.remove("hidden");
         return;
     }
 
-    vehicleRegistry = vehicleRegistry.filter(vehicle => vehicle.plate !== plate);
-    saveVehicleRegistry();
-    renderAdminVehicleList();
-    feedback.textContent = `${plate} was removed from the vehicle list.`;
+    button.disabled = true;
+    feedback.textContent = "Preparing CSV download…";
     feedback.classList.remove("error", "hidden");
+    try {
+        const filename = await downloadFn(hostToken);
+        feedback.textContent = `${filename} downloaded.`;
+        feedback.classList.remove("error");
+    } catch (error) {
+        feedback.textContent = `Could not download the CSV: ${error.message}`;
+        feedback.classList.add("error");
+    } finally {
+        button.disabled = false;
+    }
+}
+
+document.getElementById("download-camera-events-btn").addEventListener("click", event => {
+    downloadHostCameraCsv(event.currentTarget, downloadHostCameraEvents);
 });
 
-document.getElementById("customer-support-form").addEventListener("submit", event => {
+document.getElementById("download-camera-visits-btn").addEventListener("click", event => {
+    downloadHostCameraCsv(event.currentTarget, downloadHostCameraVisits);
+});
+
+document.getElementById("customer-support-form").addEventListener("submit", async event => {
     event.preventDefault();
     const message = document.getElementById("support-message").value.trim();
     if (!message || !activePlate) return;
-    supportRequests.unshift({
-        id: `D${Date.now()}`,
-        plate: activePlate,
-        message,
-        createdAt: Date.now(),
-        status: "New"
-    });
-    saveSupportRequests();
-    document.getElementById("support-message").value = "";
-    renderSupportRequests();
+    const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    try {
+        await createSupportRequest(message, customerToken);
+        document.getElementById("support-message").value = "";
+        await refreshCustomerData();
+        showCustomerFeedback("Your support request was sent.");
+    } catch (error) {
+        showCustomerFeedback(`Could not send the support request: ${error.message}`);
+    } finally {
+        submitButton.disabled = false;
+    }
 });
 
-document.getElementById("admin-support-list").addEventListener("click", event => {
+document.getElementById("admin-support-list").addEventListener("click", async event => {
     const resolveButton = event.target.closest("[data-resolve-support]");
     if (!resolveButton) return;
-    const request = supportRequests.find(item => item.id === resolveButton.dataset.resolveSupport);
-    if (!request) return;
-    request.status = "Completed";
-    saveSupportRequests();
-    renderSupportRequests();
+    resolveButton.disabled = true;
+    try {
+        await updateSupportRequestStatus(resolveButton.dataset.resolveSupport, "Completed", hostToken);
+        await refreshHostAdminData();
+    } catch (error) {
+        alert(`Could not update support request: ${error.message}`);
+        resolveButton.disabled = false;
+    }
 });
 
 // QR Taraması -> Otomatik park yeri eşleşmesi / QR scan -> automatic parking space match
-function handleScannedQr(rawCode) {
+async function handleScannedQr(rawCode) {
     const qrMatch = resolveQrSpot(rawCode);
     const errorElement = document.getElementById("qr-error");
     if (!qrMatch) {
@@ -1305,51 +1242,32 @@ function handleScannedQr(rawCode) {
     const plate = customerProfile.plate.trim().toUpperCase();
     if (!customerAuthenticated || !plate) {
         pendingQrCode = rawCode;
-        if (customerAccounts.length) showCustomerSignIn();
-        else showCustomerRegistration();
+        showCustomerSignIn();
         return;
     }
-    const currentVehicleSpot = Object.entries(parkingState).find(([, info]) =>
-        info.status === "occupied" && (info.plate || "").toUpperCase() === plate
-    );
-    if (currentVehicleSpot && currentVehicleSpot[0] !== qrMatch.spotId) {
-        errorElement.textContent =
-            `${plate} already has an active parking session at ${currentVehicleSpot[0]}. End that session first.`;
+    try {
+        const resolved = await resolveQr(rawCode, customerToken);
+        if (!resolved?.canProceed) {
+            errorElement.textContent = resolved?.reason || `${qrMatch.spotId} is not available for payment.`;
+            errorElement.classList.remove("hidden");
+            return;
+        }
+        errorElement.classList.add("hidden");
+        activeQrId = resolved.qrId || qrMatch.qrId;
+        activeSpotId = resolved.spotId || qrMatch.spotId;
+        activePlate = plate;
+        currentRole = "customer";
+        await loadPricingFromBackend().catch(error => console.warn("Prices could not be refreshed:", error));
+        openQrPaymentScreen();
+    } catch (error) {
+        errorElement.textContent = error.message;
         errorElement.classList.remove("hidden");
-        return;
     }
-
-    const spotInfo = parkingState[qrMatch.spotId] || { status: "available" };
-    const isOwnOccupiedSpot = spotInfo.status === "occupied" && (spotInfo.plate || "").toUpperCase() === plate;
-    const isOwnReservation = spotInfo.status === "reserved" && (spotInfo.reservedBy || "").toUpperCase() === plate;
-    if (spotInfo.status !== "available" && !isOwnOccupiedSpot && !isOwnReservation) {
-        errorElement.textContent =
-            `${qrMatch.spotId} is currently ${getSpotStatusLabel(spotInfo).toLowerCase()} and is not available for payment.`;
-        errorElement.classList.remove("hidden");
-        return;
-    }
-
-    errorElement.classList.add("hidden");
-    activeQrId = qrMatch.qrId;
-    activeSpotId = qrMatch.spotId;
-    activePlate = plate;
-    currentRole = "customer";
-
-    openQrPaymentScreen();
 }
 
 function openQrPaymentScreen() {
-    const entryTs = parkingState[activeSpotId]?.entryTimestamp || Date.now();
-    if (!parkingState[activeSpotId]?.entryTimestamp) {
-        parkingState[activeSpotId] = {
-            ...(parkingState[activeSpotId] || {}),
-            qrId: activeQrId,
-            status: parkingState[activeSpotId]?.status || "available",
-            entryTimestamp: entryTs,
-            plate: activePlate
-        };
-        saveParkingState();
-    }
+    const existingSession = activeSession?.spotId === activeSpotId ? activeSession : null;
+    const entryTs = existingSession?.entryTimestamp || Date.now();
 
     document.getElementById("pay-qr-id").textContent = activeQrId;
     document.getElementById("pay-spot-id").textContent = activeSpotId;
@@ -1359,9 +1277,11 @@ function openQrPaymentScreen() {
     document.getElementById("pay-entry-time").textContent = formatTime(entryTs);
 
     selectedDurationMins = 60;
-    selectedDurationPrice = 50;
-    document.querySelectorAll(".dur-btn").forEach((b, idx) => b.classList.toggle("active", idx === 0));
-    document.getElementById("pay-total-price").textContent = formatCurrency(50);
+    selectedDurationPrice = parkingPrices[60] ?? 50;
+    document.querySelectorAll(".dur-btn").forEach(button => {
+        button.classList.toggle("active", Number(button.dataset.minutes) === selectedDurationMins);
+    });
+    document.getElementById("pay-total-price").textContent = formatCurrency(selectedDurationPrice);
 
     document.getElementById("payment-form-view").classList.remove("hidden");
     document.getElementById("payment-success-view").classList.add("hidden");
@@ -1381,7 +1301,7 @@ document.querySelectorAll(".dur-btn").forEach(btn => {
         document.querySelectorAll(".dur-btn").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         selectedDurationMins = Number(btn.dataset.minutes);
-        selectedDurationPrice = Number(btn.dataset.price);
+        selectedDurationPrice = parkingPrices[selectedDurationMins] ?? Number(btn.dataset.price);
         document.getElementById("pay-total-price").textContent = formatCurrency(selectedDurationPrice);
     });
 });
@@ -1398,53 +1318,38 @@ document.getElementById("back-from-pay-btn").addEventListener("click", () => {
 });
 
 // Ödemeyi Tamamla -> QR'a Bağlı Park Yerini Otomatik DOLU Yap ve "Ödendi" Göster / Complete payment -> mark the matched space occupied and show payment confirmation
-document.getElementById("complete-payment-btn").addEventListener("click", () => {
-    const nowMs = Date.now();
-    const existing = parkingState[activeSpotId] || {};
-    const entryTs = existing.entryTimestamp || nowMs;
-    const expireTs = nowMs + selectedDurationMins * 60 * 1000;
+document.getElementById("complete-payment-btn").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        const result = await payForParking({
+            spotId: activeSpotId,
+            qrId: activeQrId,
+            paidMinutes: selectedDurationMins,
+            paidAmount: selectedDurationPrice,
+            paymentMethod: customerProfile.paymentMethod
+        }, customerToken);
+        activeSession = result.session;
+        selectedMapSpotId = activeSpotId;
+        await refreshCustomerData();
 
-    parkingState[activeSpotId] = {
-        qrId: activeQrId,
-        status: "occupied",
-        car: existing.car || "car-white",
-        plate: activePlate,
-        entryTimestamp: entryTs,
-        paidMinutes: selectedDurationMins,
-        paidAmount: selectedDurationPrice,
-        paymentMethod: customerProfile.paymentMethod,
-        paidAt: nowMs,
-        expireTimestamp: expireTs,
-        sessionId: existing.sessionId || `${activeSpotId}-${nowMs}`
-    };
-    const session = {
-        sessionId: parkingState[activeSpotId].sessionId,
-        spotId: activeSpotId,
-        qrId: activeQrId,
-        plate: activePlate,
-        entryTimestamp: entryTs,
-        paidAt: nowMs,
-        paidMinutes: selectedDurationMins,
-        paidAmount: selectedDurationPrice,
-        paymentMethod: customerProfile.paymentMethod,
-        status: "Active"
-    };
-    const historyIndex = customerHistory.findIndex(item => item.sessionId === session.sessionId);
-    if (historyIndex >= 0) customerHistory[historyIndex] = { ...customerHistory[historyIndex], ...session };
-    else customerHistory.unshift(session);
-    saveParkingState();
-    saveCustomerHistory();
-    selectedMapSpotId = activeSpotId;
+        document.getElementById("done-qr-spot").textContent = `${activeQrId} (${activeSpotId})`;
+        document.getElementById("done-plate").textContent = activePlate;
+        document.getElementById("done-payment-method").textContent = getPaymentMethodLabel();
+        document.getElementById("done-duration").textContent = `${selectedDurationMins} min (${selectedDurationMins / 60} hr)`;
+        document.getElementById("done-expire-time").textContent = formatTime(result.session.expireTimestamp);
 
-    document.getElementById("done-qr-spot").textContent = `${activeQrId} (${activeSpotId})`;
-    document.getElementById("done-plate").textContent = activePlate;
-    document.getElementById("done-payment-method").textContent = getPaymentMethodLabel();
-    document.getElementById("done-duration").textContent = `${selectedDurationMins} min (${selectedDurationMins / 60} hr)`;
-    document.getElementById("done-expire-time").textContent = formatTime(expireTs);
-
-    document.getElementById("payment-form-view").classList.add("hidden");
-    document.getElementById("payment-success-view").classList.remove("hidden");
-    updateCustomerDashboard();
+        document.getElementById("payment-form-view").classList.add("hidden");
+        document.getElementById("payment-success-view").classList.remove("hidden");
+        updateCustomerDashboard();
+    } catch (error) {
+        if (error.status === 400) {
+            await loadPricingFromBackend().catch(() => {});
+        }
+        showCustomerFeedback(`Payment could not be recorded: ${error.message}`);
+    } finally {
+        button.disabled = false;
+    }
 });
 
 document.getElementById("view-map-after-pay-btn").addEventListener("click", () => {
@@ -1452,14 +1357,32 @@ document.getElementById("view-map-after-pay-btn").addEventListener("click", () =
 });
 
 // Host Girişi / Host sign-in
-document.getElementById("host-login-submit").addEventListener("click", () => {
-    const pin = document.getElementById("host-pin-input").value.trim();
-    if (pin === HOST_PIN) {
-        document.getElementById("host-error").classList.add("hidden");
+document.getElementById("host-login-submit").addEventListener("click", async () => {
+    const pinInput = document.getElementById("host-pin-input");
+    const errorElement = document.getElementById("host-error");
+    const pin = pinInput.value.trim();
+    if (!pin) {
+        errorElement.textContent = "Enter the host PIN.";
+        errorElement.classList.remove("hidden");
+        return;
+    }
+
+    const loginButton = document.getElementById("host-login-submit");
+    loginButton.disabled = true;
+    try {
+        const result = await hostLogin(pin);
+        hostToken = result.token;
+        errorElement.classList.add("hidden");
         currentRole = "host";
+        await loadParkingStateFromBackend();
+        await refreshHostAdminData();
         enterMapView("host");
-    } else {
-        document.getElementById("host-error").classList.remove("hidden");
+    } catch (error) {
+        hostToken = null;
+        errorElement.textContent = error.message || "Host login failed. Check the PIN.";
+        errorElement.classList.remove("hidden");
+    } finally {
+        loginButton.disabled = false;
     }
 });
 
@@ -1538,8 +1461,16 @@ function updateDetailPanel(spotId) {
         document.getElementById("detail-desc").textContent =
             `${spotId}${legacySpotId ? ` (${legacySpotId})` : ""} is a fixed accessible space and cannot be changed.`;
     } else if (info.status === "occupied") {
+        const details = [`License plate: ${info.plate || "—"}`];
+        if (info.entryTimestamp) details.push(`Entry: ${formatDateTime(info.entryTimestamp)}`);
+        if (info.paidMinutes !== undefined && info.paidMinutes !== null) {
+            details.push(Number(info.paidMinutes) > 0 ? `Paid duration: ${info.paidMinutes} min` : "No timed payment");
+        }
         document.getElementById("detail-desc").textContent =
-            `License plate: ${info.plate || "—"} | Entry: ${formatTime(info.entryTimestamp)} | Paid duration: ${info.paidMinutes || 60} min`;
+            details.join(" · ");
+    } else if (info.status === "reserved" && info.reservedBy) {
+        document.getElementById("detail-desc").textContent =
+            `Reserved for license plate ${info.reservedBy} · QR code: ${info.qrId}.`;
     } else {
         document.getElementById("detail-desc").textContent =
             `QR code: ${info.qrId} · Current status: ${statusText}.`;
@@ -1548,53 +1479,65 @@ function updateDetailPanel(spotId) {
 
 // Host Manuel Durum Güncelleme / Update a parking space status as host
 document.querySelectorAll(".status-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
         if (!selectedMapSpotId) {
             alert("Select a parking space on the map first.");
             return;
         }
+        if (!hostToken) {
+            alert("Host session expired. Please sign in again.");
+            return;
+        }
         if (FIXED_ACCESSIBLE_SPOT_IDS.has(selectedMapSpotId)) return;
         const newStatus = btn.dataset.setStatus;
-        const current = parkingState[selectedMapSpotId] || {};
         if (newStatus === "occupied") {
             const plateForm = document.getElementById("host-plate-form");
             document.getElementById("host-plate-prompt").textContent =
-                `Enter the vehicle license plate for ${selectedMapSpotId}`;
-            document.getElementById("host-plate-confirm").textContent =
-                `Set ${selectedMapSpotId} as Occupied`;
+                `Assign a vehicle to ${selectedMapSpotId}`;
             document.getElementById("host-plate-input").value =
-                current.status === "occupied" ? (current.plate || "") : "";
+                parkingState[selectedMapSpotId]?.plate || "";
+            document.querySelector('input[name="host-entry-mode"][value="camera"]').checked = true;
+            document.getElementById("host-entry-time").value = getIstanbulDateTimeLocalValue();
+            updateHostEntryModeForm();
             document.getElementById("host-plate-error").classList.add("hidden");
             plateForm.classList.remove("hidden");
             document.getElementById("host-plate-input").focus();
             return;
         }
 
-        parkingState[selectedMapSpotId] = {
-            qrId: SPOT_TO_QR[selectedMapSpotId],
-            status: newStatus,
-            car: null,
-            plate: null,
-            entryTimestamp: null,
-            paidMinutes: null,
-            paidAmount: null,
-            paidAt: null,
-            expireTimestamp: null,
-            sessionId: null,
-            reservedBy: null,
-            reservedAt: null
-        };
-        saveParkingState();
-        renderMap();
-        updateDetailPanel(selectedMapSpotId);
-        if (currentRole === "customer") updateCustomerDashboard();
+        btn.disabled = true;
+        try {
+            await updateHostSpotStatus(selectedMapSpotId, newStatus, hostToken);
+            await loadParkingStateFromBackend();
+            await refreshHostAdminData();
+            updateDetailPanel(selectedMapSpotId);
+        } catch (error) {
+            alert(`Could not update ${selectedMapSpotId}: ${error.message}`);
+        } finally {
+            btn.disabled = false;
+        }
     });
 });
 
-document.getElementById("host-plate-form").addEventListener("submit", event => {
+function updateHostEntryModeForm() {
+    const mode = document.querySelector('input[name="host-entry-mode"]:checked')?.value;
+    const isPreArrival = mode === "pre-arrival";
+    document.getElementById("host-entry-time-row").classList.toggle("hidden", !isPreArrival);
+    document.getElementById("host-entry-time").required = isPreArrival;
+    document.getElementById("host-plate-confirm").textContent = isPreArrival
+        ? "Record Entry & Occupy"
+        : "Assign to Cell";
+}
+
+document.querySelectorAll('input[name="host-entry-mode"]').forEach(input => {
+    input.addEventListener("change", updateHostEntryModeForm);
+});
+
+document.getElementById("host-plate-form").addEventListener("submit", async event => {
     event.preventDefault();
     const spotId = selectedMapSpotId;
     const plate = document.getElementById("host-plate-input").value.trim().toUpperCase();
+    const mode = document.querySelector('input[name="host-entry-mode"]:checked')?.value;
     const error = document.getElementById("host-plate-error");
     if (!spotId || !plate || FIXED_ACCESSIBLE_SPOT_IDS.has(spotId)) {
         error.textContent = "Enter a valid license plate for the selected space.";
@@ -1602,7 +1545,12 @@ document.getElementById("host-plate-form").addEventListener("submit", event => {
         return;
     }
 
-    const current = parkingState[spotId] || {};
+    if (!hostToken) {
+        error.textContent = "Host session expired. Please sign in again.";
+        error.classList.remove("hidden");
+        return;
+    }
+
     const duplicateSpot = Object.entries(parkingState).find(([otherSpotId, info]) =>
         otherSpotId !== spotId
         && info.status === "occupied"
@@ -1614,36 +1562,40 @@ document.getElementById("host-plate-form").addEventListener("submit", event => {
         return;
     }
 
-    const sameActiveVehicle = current.status === "occupied" && (current.plate || "").toUpperCase() === plate;
-    parkingState[spotId] = {
-        ...current,
-        qrId: SPOT_TO_QR[spotId],
-        status: "occupied",
-        car: current.car || "car-dark",
-        plate,
-        entryTimestamp: sameActiveVehicle ? current.entryTimestamp : Date.now(),
-        paidMinutes: sameActiveVehicle ? (current.paidMinutes || 60) : 60,
-        paidAmount: sameActiveVehicle ? current.paidAmount : null,
-        paidAt: sameActiveVehicle ? current.paidAt : null,
-        expireTimestamp: sameActiveVehicle ? current.expireTimestamp : null,
-        reservedBy: null,
-        reservedAt: null
-    };
-    saveParkingState();
-    document.getElementById("host-plate-form").classList.add("hidden");
-    document.getElementById("host-plate-input").value = "";
-    error.classList.add("hidden");
-    renderMap();
-    updateDetailPanel(spotId);
+    const submitButton = document.getElementById("host-plate-confirm");
+    submitButton.disabled = true;
+    try {
+        if (mode === "pre-arrival") {
+            const entryTimestamp = parseIstanbulDateTimeLocal(document.getElementById("host-entry-time").value);
+            if (!Number.isFinite(entryTimestamp)) {
+                throw new Error("Enter a valid entry date and time.");
+            }
+            await registerHostPreArrival(spotId, plate, entryTimestamp, hostToken);
+        } else {
+            await assignHostCameraEntry(spotId, plate, hostToken);
+        }
+        await loadParkingStateFromBackend();
+        await refreshHostAdminData();
+        document.getElementById("host-plate-form").classList.add("hidden");
+        document.getElementById("host-plate-input").value = "";
+        error.classList.add("hidden");
+        updateDetailPanel(spotId);
+    } catch (updateError) {
+        error.textContent = updateError.message || "Could not update the parking space.";
+        error.classList.remove("hidden");
+    } finally {
+        submitButton.disabled = false;
+    }
 });
 
 document.getElementById("host-plate-cancel").addEventListener("click", () => {
     document.getElementById("host-plate-form").classList.add("hidden");
     document.getElementById("host-plate-error").classList.add("hidden");
     document.getElementById("host-plate-input").value = "";
+    document.getElementById("host-entry-time").required = false;
 });
 
-document.getElementById("reserve-spot-btn").addEventListener("click", () => {
+document.getElementById("reserve-spot-btn").addEventListener("click", async event => {
     if (!selectedMapSpotId || !activePlate) return;
     const current = parkingState[selectedMapSpotId] || { qrId: SPOT_TO_QR[selectedMapSpotId], status: "available" };
     if (current.status !== "available" || getCustomerReservation()) {
@@ -1651,108 +1603,87 @@ document.getElementById("reserve-spot-btn").addEventListener("click", () => {
         return;
     }
 
-    parkingState[selectedMapSpotId] = {
-        qrId: SPOT_TO_QR[selectedMapSpotId],
-        status: "reserved",
-        reservedBy: activePlate,
-        reservedAt: Date.now()
-    };
-    saveParkingState();
-    renderMap();
-    updateCustomerDashboard();
-    showCustomerFeedback(`${selectedMapSpotId} has been reserved for you.`);
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        currentReservation = { ...(await createReservation(selectedMapSpotId, customerToken)), active: true };
+        await loadParkingStateFromBackend();
+        updateCustomerDashboard();
+        showCustomerFeedback(`${selectedMapSpotId} has been reserved for you.`);
+    } catch (error) {
+        showCustomerFeedback(`Could not reserve ${selectedMapSpotId}: ${error.message}`);
+    } finally {
+        button.disabled = false;
+        renderCustomerReservation();
+    }
 });
 
-document.getElementById("cancel-reservation-btn").addEventListener("click", () => {
+document.getElementById("cancel-reservation-btn").addEventListener("click", async event => {
     const reservation = getCustomerReservation();
     if (!reservation) return;
     const [spotId] = reservation;
-    parkingState[spotId] = { qrId: SPOT_TO_QR[spotId], status: "available" };
-    saveParkingState();
-    renderMap();
-    updateCustomerDashboard();
-    showCustomerFeedback(`The reservation for ${spotId} was cancelled.`);
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        await cancelReservation(customerToken);
+        currentReservation = null;
+        await loadParkingStateFromBackend();
+        updateCustomerDashboard();
+        showCustomerFeedback(`The reservation for ${spotId} was cancelled.`);
+    } catch (error) {
+        showCustomerFeedback(`Could not cancel the reservation: ${error.message}`);
+    } finally {
+        button.disabled = false;
+    }
 });
 
 document.getElementById("customer-bottom-nav").querySelectorAll(".customer-nav-btn").forEach(button => {
     button.addEventListener("click", () => showCustomerTab(button.dataset.customerTab));
 });
 
-document.getElementById("customer-fines-list").addEventListener("click", event => {
+document.getElementById("customer-fines-list").addEventListener("click", async event => {
     const payButton = event.target.closest("[data-pay-fine]");
     if (!payButton) return;
-    const fine = customerFines.find(item => item.id === payButton.dataset.payFine);
+    const fine = customerFines.find(item => String(item.id) === payButton.dataset.payFine);
     if (!fine || fine.paid) return;
-    fine.paid = true;
-    fine.paidAt = Date.now();
-    saveCustomerFines();
-    renderCustomerFines();
+    payButton.disabled = true;
+    try {
+        await payFine(fine.id, customerToken);
+        await refreshCustomerData();
+    } catch (error) {
+        showCustomerFeedback(`Could not pay fine: ${error.message}`);
+        payButton.disabled = false;
+    }
 });
 
-function finishCustomerParking() {
+async function finishCustomerParking(event) {
     const activeParking = getCustomerParking();
     if (!activeParking) return;
 
     const [spotId, info] = activeParking;
-    const endedAt = Date.now();
-    const overMinutes = Math.max(0, Math.ceil((endedAt - getExpiryTimestamp(info)) / 60000));
-    const penaltyAmount = overMinutes > 0
-        ? Math.ceil(overMinutes / 60) * PENALTY_PER_HOUR
-        : 0;
-    const sessionId = info.sessionId || `${spotId}-${info.paidAt || info.entryTimestamp || endedAt}`;
-    const previousSession = customerHistory.find(item => item.sessionId === sessionId) || {};
-    const completedSession = {
-        ...previousSession,
-        sessionId,
-        spotId,
-        qrId: info.qrId || SPOT_TO_QR[spotId],
-        plate: activePlate,
-        entryTimestamp: info.entryTimestamp,
-        paidAt: info.paidAt,
-        paidMinutes: info.paidMinutes || 60,
-        paidAmount: info.paidAmount || 0,
-        endedAt,
-        status: "Completed",
-        overMinutes,
-        penaltyAmount
-    };
-    customerHistory = [
-        completedSession,
-        ...customerHistory.filter(item => item.sessionId !== sessionId)
-    ];
-
-    if (penaltyAmount > 0 && !customerFines.some(fine => fine.sessionId === sessionId)) {
-        customerFines.unshift({
-            id: `${sessionId}-fine`,
-            sessionId,
-            spotId,
-            plate: activePlate,
-            amount: penaltyAmount,
-            overMinutes,
-            createdAt: endedAt,
-            paid: false
-        });
+    const button = event?.currentTarget || document.getElementById("end-current-parking-btn");
+    button.disabled = true;
+    try {
+        const result = await endParking(customerToken, spotId);
+        activeSession = null;
+        activeSpotId = null;
+        activeQrId = null;
+        roleBadge.textContent = "Live Parking Map";
+        await refreshCustomerData();
+        const fineAmount = Number(result?.fineCreated?.amount || 0);
+        showCustomerFeedback(fineAmount > 0
+            ? `Parking ended. A fine of ${formatCurrency(fineAmount)} was added to My Fines.`
+            : "Parking ended. No additional fine was incurred.");
+    } catch (error) {
+        showCustomerFeedback(`Could not end parking: ${error.message}`);
+    } finally {
+        button.disabled = false;
     }
-
-    parkingState[spotId] = { qrId: SPOT_TO_QR[spotId], status: "available" };
-    saveParkingState();
-    saveCustomerHistory();
-    saveCustomerFines();
-    activeSpotId = null;
-    activeQrId = null;
-    roleBadge.textContent = "Live Parking Map";
-    renderMap();
-    updateCustomerDashboard();
-    showCustomerFeedback(
-        penaltyAmount > 0
-            ? `Parking ended. A fine of ${formatCurrency(penaltyAmount)} was added to My Fines.`
-            : "Parking ended. No additional fine was incurred."
-    );
 }
 
 document.getElementById("end-current-parking-btn").addEventListener("click", finishCustomerParking);
 
-document.getElementById("customer-account-form").addEventListener("submit", event => {
+document.getElementById("customer-account-form").addEventListener("submit", async event => {
     event.preventDefault();
     const updatedPlate = document.getElementById("account-plate-input").value.trim().toUpperCase();
     const updatedEmail = document.getElementById("account-email").value.trim().toLowerCase();
@@ -1763,58 +1694,47 @@ document.getElementById("customer-account-form").addEventListener("submit", even
         feedback.classList.remove("hidden");
         return;
     }
-    if (customerAccounts.some(account =>
-        account.email === updatedEmail && account.email !== customerProfile.email
-    )) {
-        feedback.textContent = "An account with this email already exists.";
+    const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    feedback.classList.add("hidden");
+    try {
+        const result = await updateCustomerProfile({
+            firstName: document.getElementById("account-first-name").value.trim(),
+            lastName: document.getElementById("account-last-name").value.trim(),
+            email: updatedEmail,
+            plate: updatedPlate,
+            paymentMethod: document.getElementById("account-payment-method").value
+        }, customerToken);
+        customerProfile = result.profile;
+        activePlate = (customerProfile.plate || "").trim().toUpperCase();
+        await refreshCustomerData();
+        feedback.textContent = "Your account details have been updated.";
+        feedback.classList.remove("error", "hidden");
+        roleBadge.textContent = activeSpotId
+            ? `Active Space: ${activeSpotId} (${activeQrId})`
+            : "Live Parking Map";
+    } catch (error) {
+        feedback.textContent = error.message;
         feedback.classList.add("error");
         feedback.classList.remove("hidden");
-        return;
+    } finally {
+        submitButton.disabled = false;
     }
-
-    const previousEmail = customerProfile.email;
-    const accountIndex = customerAccounts.findIndex(account => account.email === previousEmail);
-    if (accountIndex >= 0) {
-        customerAccounts[accountIndex] = { ...customerAccounts[accountIndex], email: updatedEmail };
-        saveCustomerAccounts();
-    }
-    const previousPlate = activePlate;
-    activePlate = updatedPlate;
-    customerProfile.firstName = document.getElementById("account-first-name").value.trim();
-    customerProfile.lastName = document.getElementById("account-last-name").value.trim();
-    customerProfile.email = updatedEmail;
-    customerProfile.paymentMethod = document.getElementById("account-payment-method").value;
-    customerProfile.plate = updatedPlate;
-    Object.values(parkingState).forEach(info => {
-        if ((info.plate || "").toUpperCase() === previousPlate) info.plate = updatedPlate;
-        if ((info.reservedBy || "").toUpperCase() === previousPlate) info.reservedBy = updatedPlate;
-    });
-    customerHistory.forEach(item => {
-        if ((item.plate || "").toUpperCase() === previousPlate) item.plate = updatedPlate;
-    });
-    customerFines.forEach(fine => {
-        if ((fine.plate || "").toUpperCase() === previousPlate) fine.plate = updatedPlate;
-    });
-
-    saveCustomerProfile();
-    saveParkingState();
-    saveCustomerHistory();
-    saveCustomerFines();
-    document.getElementById("account-plate-input").value = updatedPlate;
-    feedback.textContent = "Your account details have been updated.";
-    feedback.classList.remove("error", "hidden");
-    roleBadge.textContent = activeSpotId
-        ? `Active Space: ${activeSpotId} (${activeQrId})`
-        : "Live Parking Map";
-    renderMap();
-    updateCustomerDashboard();
 });
 
 document.getElementById("customer-logout-btn").addEventListener("click", () => {
     stopQrScanner();
+    storeCustomerToken(null);
     currentRole = null;
+    hostToken = null;
     customerAuthenticated = false;
     activePlate = "";
+    activeSession = null;
+    currentReservation = null;
+    customerProfile = { firstName: "", lastName: "", email: "", paymentMethod: "card", plate: "" };
+    customerHistory = [];
+    customerFines = [];
+    supportRequests = [];
     activeSpotId = null;
     activeQrId = null;
     selectedMapSpotId = null;
@@ -1828,9 +1748,8 @@ document.getElementById("customer-logout-btn").addEventListener("click", () => {
     showOnlyScreen(roleScreen);
 });
 
-document.getElementById("reset-demo-btn").addEventListener("click", () => {
-    parkingState = buildDefaultState();
-    saveParkingState();
+document.getElementById("reset-demo-btn").addEventListener("click", async () => {
+    await loadParkingStateFromBackend();
     activeSpotId = null;
     activeQrId = null;
     selectedMapSpotId = null;
@@ -1842,13 +1761,14 @@ document.getElementById("reset-demo-btn").addEventListener("click", () => {
         button.disabled = false;
     });
     document.getElementById("detail-title").textContent = "Select a parking space";
-    document.getElementById("detail-desc").textContent = "The map has been reset to its default state.";
+    document.getElementById("detail-desc").textContent = "Parking statuses have been reloaded from the backend.";
 });
 
 // Rol Değiştir / Switch roles
 switchRoleBtn.addEventListener("click", () => {
     stopQrScanner();
     currentRole = null;
+    hostToken = null;
     customerAuthenticated = false;
     roleBadge.classList.add("hidden");
     switchRoleBtn.classList.add("hidden");
@@ -1861,13 +1781,21 @@ switchRoleBtn.addEventListener("click", () => {
     showOnlyScreen(roleScreen);
 });
 
-// ÇIKIŞTA PLAKA OKUMA & SÜRE / CEZA KONTROLÜ / READ EXIT PLATE & CHECK DURATION / FINES
+// Host exit checks use the backend's elapsed-time and fine calculations.
 document.getElementById("open-exit-check-btn").addEventListener("click", () => {
-    // Kayıtlı ilk dolu aracın plakasını kolaylık için öner / Suggest the first occupied vehicle's plate for convenience
+    if (!hostToken) {
+        document.getElementById("btn-select-host").click();
+        document.getElementById("host-error").textContent = "Sign in as host to run an exit check.";
+        document.getElementById("host-error").classList.remove("hidden");
+        return;
+    }
+    simulatedStayOverride = null;
     const occupiedEntry = Object.values(parkingState).find(v => v.status === "occupied" && v.plate);
     if (occupiedEntry && !document.getElementById("exit-plate-input").value) {
         document.getElementById("exit-plate-input").value = occupiedEntry.plate;
     }
+    exitCheckResult = null;
+    document.getElementById("confirm-exit-btn").classList.add("hidden");
     document.getElementById("exit-result-box").classList.add("hidden");
     showOnlyScreen(exitCheckScreen);
 });
@@ -1890,7 +1818,34 @@ document.querySelectorAll(".sim-stay-btn").forEach(btn => {
 
 document.getElementById("check-exit-btn").addEventListener("click", () => {
     runExitPenaltyCheck(simulatedStayOverride);
-    simulatedStayOverride = null;
+});
+
+document.getElementById("confirm-exit-btn").addEventListener("click", async event => {
+    if (!exitCheckResult?.plate || !hostToken) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        const result = await hostExitLeave(exitCheckResult.plate, hostToken, simulatedStayOverride);
+        exitCheckResult = null;
+        button.classList.add("hidden");
+        const resultBox = document.getElementById("exit-result-box");
+        resultBox.replaceChildren();
+        const message = document.createElement("p");
+        const fineAmount = Number(result?.fineCreated?.amount || 0);
+        message.textContent = fineAmount > 0
+            ? `Exit confirmed. A fine of ${formatCurrency(fineAmount)} was recorded.`
+            : "Exit confirmed. No fine was recorded.";
+        resultBox.appendChild(message);
+        await Promise.all([loadParkingStateFromBackend(), refreshHostAdminData()]);
+    } catch (error) {
+        const resultBox = document.getElementById("exit-result-box");
+        const message = document.createElement("p");
+        message.className = "penalty-alert";
+        message.textContent = `Could not confirm exit: ${error.message}`;
+        resultBox.appendChild(message);
+    } finally {
+        button.disabled = false;
+    }
 });
 
 setInterval(() => {
@@ -1900,61 +1855,104 @@ setInterval(() => {
     if (activeTab === "penalties") renderCustomerFines();
 }, 1000);
 
-function runExitPenaltyCheck(overrideMinutes = null) {
+setInterval(async () => {
+    if (!currentRole || mapScreen.classList.contains("hidden")) return;
+    try {
+        if (currentRole === "customer") {
+            await refreshCustomerData();
+        } else {
+            await loadParkingStateFromBackend();
+            await refreshHostAdminData();
+        }
+    } catch (error) {
+        console.warn("Backend data refresh failed:", error);
+        if (error.status === 401) {
+            const expiredRole = currentRole;
+            currentRole = null;
+            customerAuthenticated = false;
+            if (expiredRole === "customer") {
+                storeCustomerToken(null);
+                activeSession = null;
+                currentReservation = null;
+            } else {
+                hostToken = null;
+            }
+            showOnlyScreen(roleScreen);
+            const roleButton = document.getElementById(expiredRole === "host" ? "btn-select-host" : "btn-select-customer");
+            roleButton.click();
+            const errorElement = document.getElementById(expiredRole === "host" ? "host-error" : "customer-signin-error");
+            errorElement.textContent = "Your session expired. Please sign in again.";
+            errorElement.classList.remove("hidden");
+        }
+    }
+}, 15000);
+
+async function runExitPenaltyCheck(overrideMinutes = null) {
     const plateQuery = document.getElementById("exit-plate-input").value.trim().toUpperCase();
     const resultBox = document.getElementById("exit-result-box");
     resultBox.classList.remove("hidden");
+    resultBox.replaceChildren();
+    exitCheckResult = null;
+    document.getElementById("confirm-exit-btn").classList.add("hidden");
 
     if (!plateQuery) {
-        resultBox.innerHTML = `<p class="penalty-alert">Enter the license plate scanned at exit.</p>`;
+        const message = document.createElement("p");
+        message.className = "penalty-alert";
+        message.textContent = "Enter the license plate scanned at exit.";
+        resultBox.appendChild(message);
+        return;
+    }
+    if (!hostToken) {
+        const message = document.createElement("p");
+        message.className = "penalty-alert";
+        message.textContent = "Sign in as host before checking an exit.";
+        resultBox.appendChild(message);
         return;
     }
 
-    const foundEntry = Object.entries(parkingState).find(
-        ([, info]) => info.status === "occupied" && (info.plate || "").toUpperCase() === plateQuery
-    );
-
-    if (!foundEntry) {
-        resultBox.innerHTML = `
-            <div class="receipt-row"><span>License Plate</span><strong>${plateQuery}</strong></div>
-            <p class="penalty-alert">No active parking session was found for this license plate.</p>
-        `;
-        return;
+    const checkButton = document.getElementById("check-exit-btn");
+    checkButton.disabled = true;
+    try {
+        const result = await hostExitCheck(plateQuery, hostToken, overrideMinutes);
+        exitCheckResult = result;
+        const addRow = (label, value, valueClass = "") => {
+            const row = document.createElement("div");
+            row.className = "receipt-row";
+            const labelElement = document.createElement("span");
+            labelElement.textContent = label;
+            const valueElement = document.createElement("strong");
+            valueElement.className = valueClass;
+            valueElement.textContent = value;
+            row.append(labelElement, valueElement);
+            resultBox.appendChild(row);
+        };
+        addRow("Scanned License Plate", result.plate);
+        addRow("Parking Space / QR", `${result.spotId} (${result.qrId})`);
+        addRow("Paid Duration", `${result.paidMinutes} min`);
+        addRow("Time Parked", `${result.elapsedMinutes} min`);
+        const hasPenalty = Boolean(result.hasPenalty);
+        const fine = hasPenalty
+            ? `FINE APPLIES (${result.overMinutes} min over · ${formatCurrency(result.penaltyAmount)})`
+            : "NO FINE (Within Paid Time)";
+        addRow("Fine Status", fine, hasPenalty ? "penalty-alert" : "penalty-ok");
+        document.getElementById("confirm-exit-btn").classList.remove("hidden");
+    } catch (error) {
+        const message = document.createElement("p");
+        message.className = "penalty-alert";
+        message.textContent = error.message;
+        resultBox.appendChild(message);
+    } finally {
+        checkButton.disabled = false;
     }
-
-    const [spotId, info] = foundEntry;
-    const paidMinutes = info.paidMinutes || 60;
-    const elapsedMinutes = overrideMinutes !== null
-        ? overrideMinutes
-        : Math.max(1, Math.round((Date.now() - (info.entryTimestamp || Date.now())) / 60000));
-
-    const overMinutes = elapsedMinutes - paidMinutes;
-    const hasPenalty = overMinutes > 0;
-    const penaltyAmount = hasPenalty ? Math.ceil(overMinutes / 60) * PENALTY_PER_HOUR : 0;
-
-    resultBox.innerHTML = `
-        <div class="receipt-row"><span>Scanned License Plate</span><strong>${plateQuery}</strong></div>
-        <div class="receipt-row"><span>Parking Space / QR</span><strong>${spotId} (${info.qrId})</strong></div>
-        <div class="receipt-row"><span>Paid Duration</span><strong>${paidMinutes} min</strong></div>
-        <div class="receipt-row"><span>Time Parked</span><strong>${elapsedMinutes} min</strong></div>
-        <div class="receipt-row">
-            <span>Fine Status</span>
-            <strong class="${hasPenalty ? "penalty-alert" : "penalty-ok"}">
-                ${hasPenalty
-                    ? `FINE APPLIES (${overMinutes} min over · ${formatCurrency(penaltyAmount)})`
-                    : "NO FINE (Within Paid Time)"}
-            </strong>
-        </div>
-    `;
 }
 
 // URL'de ?qr=P06 gibi parametre varsa üyelikten sonra o QR akışına geç. / If the URL has a ?qr=P06 parameter, continue with it after membership.
-(function initFromUrlQr() {
+(async function initFromUrlQr() {
     const customerLoginBox = document.getElementById("customer-login-box");
     const customerHomePanel = document.getElementById("customer-home-panel");
     customerHomePanel.insertBefore(customerLoginBox, customerHomePanel.children[1]);
     renderLandscaping();
-    renderMap();
+    await Promise.allSettled([loadParkingStateFromBackend(), loadPricingFromBackend()]);
 
     const params = new URLSearchParams(window.location.search);
     const qrParam = params.get("qr");
