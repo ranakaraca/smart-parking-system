@@ -1,0 +1,8 @@
+services:
+  api:
+    build: .
+    container_name: smart-parking-api
+    env_file: .env
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # only nginx (same machine) can reach it; nginx serves port 80/443

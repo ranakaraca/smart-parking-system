@@ -1,0 +1,44 @@
+# All environment-specific values come from environment variables (.env on the EC2 server).
+# Nothing here is hard-coded to a specific server or IP.
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework   # correct client IPs/scheme behind nginx
+
+spring:
+  application:
+    name: smart-parking-backend
+  datasource:
+    # Supabase → Project Settings → Database → Connection string → "Session pooler" (IPv4-friendly)
+    url: ${SUPABASE_DB_URL}
+    username: ${SUPABASE_DB_USER}
+    password: ${SUPABASE_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}   # Supabase free tier has a small connection limit
+      minimum-idle: 1
+      connection-timeout: 10000
+  jackson:
+    default-property-inclusion: always
+
+app:
+  jwt-secret: ${JWT_SECRET}
+  jwt-ttl-hours: ${JWT_TTL_HOURS:168}
+  host-pin: ${HOST_PIN:1234}
+  device-api-key: ${DEVICE_API_KEY:}
+  cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:https://ranakaraca.github.io,http://localhost:*,http://127.0.0.1:*}
+  demo-mode: ${DEMO_MODE:true}
+  reservation-ttl-minutes: ${RESERVATION_TTL_MINUTES:0}
+  # false = fixed tariff (what the current frontend expects). true = price follows occupancy (GET /api/pricing).
+  dynamic-pricing: ${DYNAMIC_PRICING:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: INFO
