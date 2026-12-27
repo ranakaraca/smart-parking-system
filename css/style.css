@@ -1478,7 +1478,7 @@ button {
 }
 
 .led-row {
-    --led-color: var(--led-color);
+    --led-color: #34e077;
     --led-rgb: 42, 160, 92;
     position: relative;
     display: grid;
@@ -1644,5 +1644,17 @@ button {
 
     .led-note {
         font-size: 11px;
+    }
+}
+
+@media (max-width: 420px) {
+    .led-free {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0;
+    }
+
+    .led-free span {
+        margin-top: 4px;
     }
 }
