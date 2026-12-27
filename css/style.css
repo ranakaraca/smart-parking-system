@@ -455,6 +455,7 @@ button {
 
 /* HARİTA ALANI / MAP AREA */
 .parking-section {
+    position: relative;
     background: #14233a;
     border-radius: 16px;
     padding: 14px;
@@ -478,8 +479,8 @@ button {
 
 .floating-legend {
     position: absolute;
-    top: 14px;
-    left: 14px;
+    top: 28px;
+    left: 28px;
     background: rgba(24, 32, 44, 0.88);
     backdrop-filter: blur(6px);
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -1656,5 +1657,20 @@ button {
 
     .led-free span {
         margin-top: 4px;
+    }
+}
+
+/* Dar ekranda lejant haritanın altına iner; P01 ve P02 açıkta kalır. / On narrow screens the legend sits below the map so P01 and P02 stay tappable. */
+@media (max-width: 1250px) {
+    .floating-legend {
+        position: static;
+        flex-flow: row wrap;
+        gap: 6px 14px;
+        margin-top: 10px;
+        padding: 9px 12px;
+    }
+
+    .legend-divider {
+        display: none;
     }
 }

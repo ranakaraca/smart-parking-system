@@ -87,7 +87,13 @@ async function loadParkingStateFromBackend() {
         }
 
         if (activeSession?.spotId && nextState[activeSession.spotId]) {
-            nextState[activeSession.spotId] = { ...nextState[activeSession.spotId], ...activeSession };
+            // Oturumun kendi "Active" durumu, yerin "occupied" durumunu ezmesin; yoksa araba çizilmez.
+            // The session's own "Active" status must not replace the spot's "occupied" status, or the car is not drawn.
+            nextState[activeSession.spotId] = {
+                ...nextState[activeSession.spotId],
+                ...activeSession,
+                status: "occupied"
+            };
         }
         if (currentReservation?.active && currentReservation.spotId && nextState[currentReservation.spotId]) {
             nextState[currentReservation.spotId] = {
