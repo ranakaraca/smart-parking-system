@@ -86,7 +86,9 @@ async function loadParkingStateFromBackend() {
             throw new Error("Backend did not return all 61 parking spots.");
         }
 
-        if (activeSession?.spotId && nextState[activeSession.spotId]) {
+        // Host her zaman yalnızca backend'in durumunu görür. / The host always sees only the backend's state.
+        const isHost = currentRole === "host";
+        if (!isHost && activeSession?.spotId && nextState[activeSession.spotId]?.status === "occupied") {
             // Oturumun kendi "Active" durumu, yerin "occupied" durumunu ezmesin; yoksa araba çizilmez.
             // The session's own "Active" status must not replace the spot's "occupied" status, or the car is not drawn.
             nextState[activeSession.spotId] = {
@@ -95,7 +97,7 @@ async function loadParkingStateFromBackend() {
                 status: "occupied"
             };
         }
-        if (currentReservation?.active && currentReservation.spotId && nextState[currentReservation.spotId]) {
+        if (!isHost && currentReservation?.active && currentReservation.spotId && nextState[currentReservation.spotId]) {
             nextState[currentReservation.spotId] = {
                 ...nextState[currentReservation.spotId],
                 reservedBy: activePlate
@@ -353,7 +355,8 @@ function renderMap() {
         const angleRadians = rotation * Math.PI / 180;
         const diagonalOffsetX = isDiagonalRow ? -row.h * Math.sin(angleRadians) : 0;
         const diagonalOffsetY = isDiagonalRow ? row.h * Math.cos(angleRadians) : 0;
-        const isSelected = selectedMapSpotId === spotId || activeSpotId === spotId;
+        const isSelected = selectedMapSpotId === spotId
+            || (currentRole !== "host" && activeSession?.spotId === spotId);
         const isSolarPowered = Boolean(spotInfo.solarPowered);
         group.setAttribute(
             "class",
@@ -1503,7 +1506,7 @@ document.querySelectorAll(".status-btn").forEach(btn => {
                 `Assign a vehicle to ${selectedMapSpotId}`;
             document.getElementById("host-plate-input").value =
                 parkingState[selectedMapSpotId]?.plate || "";
-            document.querySelector('input[name="host-entry-mode"][value="camera"]').checked = true;
+            document.querySelector('input[name="host-entry-mode"][value="pre-arrival"]').checked = true;
             document.getElementById("host-entry-time").value = getIstanbulDateTimeLocalValue();
             updateHostEntryModeForm();
             document.getElementById("host-plate-error").classList.add("hidden");
@@ -1512,6 +1515,7 @@ document.querySelectorAll(".status-btn").forEach(btn => {
             return;
         }
 
+        document.getElementById("host-plate-form").classList.add("hidden");
         btn.disabled = true;
         try {
             await updateHostSpotStatus(selectedMapSpotId, newStatus, hostToken);
@@ -1532,7 +1536,7 @@ function updateHostEntryModeForm() {
     document.getElementById("host-entry-time-row").classList.toggle("hidden", !isPreArrival);
     document.getElementById("host-entry-time").required = isPreArrival;
     document.getElementById("host-plate-confirm").textContent = isPreArrival
-        ? "Record Entry & Occupy"
+        ? "Add Vehicle"
         : "Assign to Cell";
 }
 
@@ -1777,6 +1781,12 @@ switchRoleBtn.addEventListener("click", () => {
     currentRole = null;
     hostToken = null;
     customerAuthenticated = false;
+    activeSession = null;
+    currentReservation = null;
+    activeSpotId = null;
+    activeQrId = null;
+    selectedMapSpotId = null;
+    document.getElementById("host-plate-form").classList.add("hidden");
     roleBadge.classList.add("hidden");
     switchRoleBtn.classList.add("hidden");
     document.getElementById("open-exit-check-btn").classList.remove("hidden");

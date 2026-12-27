@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Parking | Istanbul Okan University</title>
-    <link rel="stylesheet" href="css/style.css?v=20261227-map">
+    <link rel="stylesheet" href="css/style.css?v=20261228-host">
 </head>
 <body>
 
@@ -410,15 +410,15 @@
                 <label id="host-plate-prompt" class="field-label" for="host-plate-input">Enter the vehicle license plate</label>
                 <div class="host-entry-modes" role="radiogroup" aria-label="How the vehicle entered">
                     <label class="host-entry-mode">
-                        <input type="radio" name="host-entry-mode" value="camera" checked>
-                        <span><strong>Camera already read the plate</strong><small>Assign this vehicle to the selected cell; do not add another camera read.</small></span>
+                        <input type="radio" name="host-entry-mode" value="pre-arrival" checked>
+                        <span><strong>Add vehicle manually</strong><small>Works for any plate, even if the camera did not read it. Change the entry time if you know it.</small></span>
                     </label>
                     <label class="host-entry-mode">
-                        <input type="radio" name="host-entry-mode" value="pre-arrival">
-                        <span><strong>Vehicle was parked before camera logging</strong><small>Record its manually known entry time and add a manual entry to the log.</small></span>
+                        <input type="radio" name="host-entry-mode" value="camera">
+                        <span><strong>Use the camera entry</strong><small>Only for a plate the entrance camera has already read. Keeps the camera's entry time.</small></span>
                     </label>
                 </div>
-                <div id="host-entry-time-row" class="host-entry-time hidden">
+                <div id="host-entry-time-row" class="host-entry-time">
                     <label for="host-entry-time" class="field-label">Entry time (Istanbul)</label>
                     <input id="host-entry-time" type="datetime-local" step="60">
                 </div>
@@ -696,7 +696,7 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="js/api.js?v=20261227-map"></script>
-<script src="js/script.js?v=20261227-map"></script>
+<script src="js/api.js?v=20261228-host"></script>
+<script src="js/script.js?v=20261228-host"></script>
 </body>
 </html>

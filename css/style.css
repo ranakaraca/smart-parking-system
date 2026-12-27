@@ -564,7 +564,6 @@ button {
 }
 
 .parking-slot-group.selected .slot-hitbox {
-    fill: rgba(255, 220, 82, 0.45) !important;
     stroke: #ffdc52;
     stroke-width: 2.5;
 }
