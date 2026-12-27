@@ -26,7 +26,11 @@ Why this split works:
 - **`spots` holds no personal data.** Plates are stored in `parking_sessions` and `reservations`, so the public map is safe to expose.
 - **No IP is hard-coded.** The EC2 address, DB credentials and secrets all come from `.env`. nginx uses `server_name _`, so a new public IP after a server reset needs no config change.
 
-## 1. Set up Supabase
+## 1. Database
+
+By default `docker-compose.yml` starts PostgreSQL in its own container (`db`) and runs the SQL files on first start, so no Supabase account is needed. Data is kept in the `pgdata` volume on the server; `docker compose down -v` deletes it.
+
+### Using Supabase instead
 
 1. Create a project at supabase.com.
 2. In **SQL Editor**, run the files in `supabase/migrations/` in order: `001_schema.sql`, `002_seed_and_realtime.sql`, `003_camera_events.sql`, `004_grant_spots_read.sql`.

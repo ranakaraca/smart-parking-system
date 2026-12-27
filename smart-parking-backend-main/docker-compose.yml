@@ -1,8 +1,35 @@
 services:
+  # PostgreSQL in its own container. Not reachable from the internet; only the API can connect.
+  # The SQL files run once, when the data volume is empty.
+  db:
+    image: postgres:16-alpine
+    container_name: smart-parking-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${SUPABASE_DB_PASSWORD:?set SUPABASE_DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/db-roles.sql:/docker-entrypoint-initdb.d/000_roles.sql:ro
+      - ./supabase/migrations/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./supabase/migrations/002_seed_and_realtime.sql:/docker-entrypoint-initdb.d/002_seed_and_realtime.sql:ro
+      - ./supabase/migrations/003_camera_events.sql:/docker-entrypoint-initdb.d/003_camera_events.sql:ro
+      - ./supabase/migrations/004_grant_spots_read.sql:/docker-entrypoint-initdb.d/004_grant_spots_read.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
   api:
     build: .
     container_name: smart-parking-api
     env_file: .env
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"   # only nginx (same machine) can reach it; nginx serves port 80/443
+
+volumes:
+  pgdata:
