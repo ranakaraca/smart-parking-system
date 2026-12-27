@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Parking | Istanbul Okan University</title>
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/style.css?v=20261227-led">
 </head>
 <body>
 
@@ -23,6 +23,7 @@
             <button id="open-exit-check-btn" class="btn-outline">🚧 Exit Time &amp; Fine Check</button>
             <span id="role-badge" class="role-badge hidden"></span>
             <button id="switch-role-btn" class="btn-outline hidden">Switch Role</button>
+            <button id="led-back-btn" class="btn-outline hidden">Back to Home</button>
         </div>
     </header>
 
@@ -30,7 +31,7 @@
     <section id="role-screen" class="screen-card center-box">
         <div class="qr-pill">Entry Gate · License Plate Registered</div>
         <h1>Welcome</h1>
-        <p class="subtitle">Sign in as a customer to view your account or as a host to manage the parking area.</p>
+        <p class="subtitle">Sign in as a customer, manage the parking area, or open the public LED parking display.</p>
 
         <div class="role-grid">
             <div class="role-option" id="btn-select-customer">
@@ -45,6 +46,13 @@
                 <h3>Host Sign In</h3>
                 <p>Manage parking space statuses on the map.</p>
                 <span class="role-cta">Host Sign In →</span>
+            </div>
+
+            <div class="role-option" id="btn-open-led">
+                <div class="role-icon">🅿️</div>
+                <h3>LED Parking Sign</h3>
+                <p>Open the public parking direction and occupancy display.</p>
+                <span class="role-cta">Open Display →</span>
             </div>
         </div>
 
@@ -634,10 +642,61 @@
         </div>
     </section>
 
+    <!-- 5. EKRAN: HALKA AÇIK LED OTOPARK TABELASI / SCREEN 5: PUBLIC LED PARKING SIGN -->
+    <section id="led-screen" class="led-board hidden">
+        <header class="led-header">
+            <div class="led-p">P</div>
+            <div class="led-title">
+                <span>OKAN UNIVERSITY</span>
+                <h2>PARKING GUIDE</h2>
+            </div>
+            <div id="led-live" class="led-live">LIVE</div>
+        </header>
+
+        <div class="led-rows">
+            <article id="led-engineering" class="led-row">
+                <div class="led-p">P</div>
+                <div class="led-info">
+                    <h3>ENGINEERING PARKING</h3>
+                    <p id="led-engineering-detail">Loading capacity…</p>
+                </div>
+                <div class="led-free">
+                    <strong id="led-engineering-free">—</strong>
+                    <span>SPACES FREE</span>
+                </div>
+                <strong id="led-engineering-percent" class="led-percent">—%</strong>
+                <div class="led-direction">
+                    <span class="led-arrow" aria-hidden="true">→</span>
+                    <span>RIGHT</span>
+                </div>
+            </article>
+
+            <article id="led-medicine" class="led-row">
+                <div class="led-p">P</div>
+                <div class="led-info">
+                    <h3>MEDICINE PARKING</h3>
+                    <p id="led-medicine-detail">Loading capacity…</p>
+                </div>
+                <div class="led-free">
+                    <strong id="led-medicine-free">—</strong>
+                    <span>SPACES FREE</span>
+                </div>
+                <strong id="led-medicine-percent" class="led-percent">—%</strong>
+                <div class="led-direction">
+                    <span class="led-arrow" aria-hidden="true">↑</span>
+                    <span>STRAIGHT</span>
+                </div>
+                <button id="led-medicine-edit" class="led-edit" type="button" title="Set occupied spaces" aria-label="Set occupied spaces for Medicine Parking"></button>
+            </article>
+        </div>
+
+        <p class="led-note">Engineering updates from the live map · Medicine count is saved in this browser.</p>
+    </section>
+
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="js/api.js?v=20261212-host-downloads"></script>
-<script src="js/script.js?v=20261212-host-downloads"></script>
+<script src="js/api.js?v=20261227-led"></script>
+<script src="js/script.js?v=20261227-led"></script>
 </body>
 </html>

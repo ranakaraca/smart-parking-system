@@ -140,6 +140,7 @@ Check "B reserves a second spot -> 409" (Invoke-Api POST "/api/reservations" @{ 
 Check "map shows $spot2 reserved" (Invoke-Api GET "/api/spots") 200 { param($d) ($d.spots | Where-Object { $_.id -eq $spot2 }).status -eq "reserved" }
 Check "public map has no plates" (Invoke-Api GET "/api/spots") 200 { param($d) -not ($d.spots | Where-Object { $_.plate -or $_.reservedBy }) }
 Check "host map shows who reserved $spot2" (Invoke-Api GET "/api/spots" -Token $hostToken) 200 { param($d) ($d.spots | Where-Object { $_.id -eq $spot2 }).reservedBy -eq $plateB }
+Check "B sees the current reservation" (Invoke-Api GET "/api/reservations/current" -Token $tokenB) 200 { param($d) $d.active -eq $true -and $d.spotId -eq $spot2 }
 Check "B cancels reservation" (Invoke-Api DELETE "/api/reservations/current" -Token $tokenB) 200 { param($d) $d.status -eq "available" }
 Check "B cancels again -> 404" (Invoke-Api DELETE "/api/reservations/current" -Token $tokenB) 404
 
@@ -285,6 +286,26 @@ Check "host parks $hv at $spot2 (unmetered)" (Invoke-Api PATCH "/api/host/spots/
 Check "delete parked vehicle -> 409" (Invoke-Api DELETE "/api/host/vehicles/$hv" -Token $hostToken) 409
 Check "host frees $spot2" (Invoke-Api PATCH "/api/host/spots/$spot2/status" @{ status = "available" } -Token $hostToken) 200
 Check "host deletes vehicle $hv" (Invoke-Api DELETE "/api/host/vehicles/$hv" -Token $hostToken) 200 { param($d) $d.removed -eq $true }
+
+# ---------------------------------------------------------------- 10. host vehicle entry modes
+
+Section "Host pre-arrival and camera entry"
+$pa = "PA$rand"
+$entryMs = [DateTimeOffset]::UtcNow.AddMinutes(-30).ToUnixTimeMilliseconds()
+Check "pre-arrival without entryTimestamp -> 400" (Invoke-Api POST "/api/host/spots/$spot2/pre-arrival" @{ plate = $pa } -Token $hostToken) 400
+Check "pre-arrival as customer -> 403" (Invoke-Api POST "/api/host/spots/$spot2/pre-arrival" @{ plate = $pa; entryTimestamp = $entryMs } -Token $tokenA) 403
+$r = Invoke-Api POST "/api/host/spots/$spot2/pre-arrival" @{ plate = $pa; entryTimestamp = $entryMs } -Token $hostToken
+Check "pre-arrival parks $pa and logs a manual entry" $r 200 { param($d) $d.spot.status -eq "occupied" -and $d.session.plate -eq $pa -and $d.entryEvent.source -eq "manual" }
+if ($r.Data.entryEvent) { Check "pre-arrival test entry deleted" (Invoke-Api DELETE "/api/camera/events/$($r.Data.entryEvent.id)" -Token $hostToken) 200 }
+Check "host frees $spot2" (Invoke-Api PATCH "/api/host/spots/$spot2/status" @{ status = "available" } -Token $hostToken) 200
+Check "camera entry with no camera read -> 409" (Invoke-Api POST "/api/host/spots/$spot2/camera-entry" @{ plate = "CE$rand" } -Token $hostToken) 409
+if ($DeviceKey) {
+    $e = Invoke-Api POST "/api/camera/events" @{ plate = "CE$rand"; direction = "entry"; lot = "smoke" } -Headers @{ "X-Device-Key" = $DeviceKey }
+    Check "camera reads CE$rand" $e 201
+    Check "host assigns the camera entry to $spot2" (Invoke-Api POST "/api/host/spots/$spot2/camera-entry" @{ plate = "CE$rand" } -Token $hostToken) 200 { param($d) $d.spot.status -eq "occupied" }
+    Check "host frees $spot2 again" (Invoke-Api PATCH "/api/host/spots/$spot2/status" @{ status = "available" } -Token $hostToken) 200
+    if ($e.Data.event) { Check "camera test entry deleted" (Invoke-Api DELETE "/api/camera/events/$($e.Data.event.id)" -Token $hostToken) 200 }
+}
 
 # ---------------------------------------------------------------- summary
 

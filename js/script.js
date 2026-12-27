@@ -515,11 +515,12 @@ const roleScreen = document.getElementById("role-screen");
 const qrPaymentScreen = document.getElementById("qr-payment-screen");
 const mapScreen = document.getElementById("map-screen");
 const exitCheckScreen = document.getElementById("exit-check-screen");
+const ledScreen = document.getElementById("led-screen");
 const roleBadge = document.getElementById("role-badge");
 const switchRoleBtn = document.getElementById("switch-role-btn");
 
 function showOnlyScreen(targetScreen) {
-    [roleScreen, qrPaymentScreen, mapScreen, exitCheckScreen].forEach(sec => sec.classList.add("hidden"));
+    [roleScreen, qrPaymentScreen, mapScreen, exitCheckScreen, ledScreen].forEach(sec => sec.classList.add("hidden"));
     targetScreen.classList.remove("hidden");
 }
 
@@ -1945,6 +1946,94 @@ async function runExitPenaltyCheck(overrideMinutes = null) {
         checkButton.disabled = false;
     }
 }
+
+// LED OTOPARK TABELASI / LED PARKING SIGN
+const LED_REFRESH_MS = 15000;
+const MEDICINE_CAPACITY = 120;
+const MEDICINE_STORAGE_KEY = "okan_smart_parking_medicine_occupied";
+const ledBackBtn = document.getElementById("led-back-btn");
+
+function getMedicineOccupied() {
+    try {
+        const value = Number.parseInt(localStorage.getItem(MEDICINE_STORAGE_KEY), 10);
+        return Number.isInteger(value) ? Math.min(Math.max(value, 0), MEDICINE_CAPACITY) : 0;
+    } catch {
+        return 0;
+    }
+}
+
+// %50 altı yeşil, %50-75 sarı, %75 üstü kırmızı. / Below 50% green, 50-75% yellow, above 75% red.
+function getLedLevel(occupied, total) {
+    const percent = total ? (occupied / total) * 100 : 0;
+    if (percent < 50) return "green";
+    return percent <= 75 ? "yellow" : "red";
+}
+
+function renderLedRow(key, occupied, total) {
+    document.getElementById(`led-${key}`).dataset.level = getLedLevel(occupied, total);
+    document.getElementById(`led-${key}-detail`).textContent = `${occupied} / ${total} spaces occupied`;
+    document.getElementById(`led-${key}-free`).textContent = total - occupied;
+    document.getElementById(`led-${key}-percent`).textContent = `${total ? Math.round((occupied / total) * 100) : 0}%`;
+}
+
+async function refreshLedDisplay() {
+    renderLedRow("medicine", getMedicineOccupied(), MEDICINE_CAPACITY);
+    const live = document.getElementById("led-live");
+    try {
+        const data = await getSpots();
+        if (!Array.isArray(data?.spots) || !data.spots.length) throw new Error("Parking spot list is empty.");
+        // Engelli yerleri genel kapasiteye dahil değildir. / Accessible spaces are not part of the general capacity.
+        const spots = data.spots.filter(spot => !FIXED_ACCESSIBLE_SPOT_IDS.has(spot.id));
+        const free = spots.filter(spot => spot.status === "available").length;
+        renderLedRow("engineering", spots.length - free, spots.length);
+        live.textContent = "LIVE";
+        live.classList.remove("offline");
+    } catch (error) {
+        console.warn("LED display could not be refreshed:", error);
+        document.getElementById("led-engineering-detail").textContent = "Live data unavailable";
+        document.getElementById("led-engineering-free").textContent = "—";
+        document.getElementById("led-engineering-percent").textContent = "—%";
+        live.textContent = "OFFLINE";
+        live.classList.add("offline");
+    }
+}
+
+document.getElementById("btn-open-led").addEventListener("click", () => {
+    stopQrScanner();
+    document.getElementById("open-exit-check-btn").classList.add("hidden");
+    roleBadge.classList.remove("host", "hidden");
+    roleBadge.textContent = "LED Parking Sign";
+    ledBackBtn.classList.remove("hidden");
+    showOnlyScreen(ledScreen);
+    refreshLedDisplay();
+});
+
+ledBackBtn.addEventListener("click", () => {
+    ledBackBtn.classList.add("hidden");
+    roleBadge.classList.add("hidden");
+    document.getElementById("open-exit-check-btn").classList.remove("hidden");
+    showOnlyScreen(roleScreen);
+});
+
+document.getElementById("led-medicine-edit").addEventListener("click", () => {
+    const answer = window.prompt(`Occupied spaces in Medicine Parking (0-${MEDICINE_CAPACITY})`, getMedicineOccupied());
+    if (answer === null) return;
+    const value = Number(answer.trim());
+    if (!answer.trim() || !Number.isInteger(value) || value < 0 || value > MEDICINE_CAPACITY) {
+        window.alert(`Enter a whole number between 0 and ${MEDICINE_CAPACITY}.`);
+        return;
+    }
+    try {
+        localStorage.setItem(MEDICINE_STORAGE_KEY, String(value));
+    } catch (error) {
+        console.warn("Medicine count could not be saved:", error);
+    }
+    renderLedRow("medicine", value, MEDICINE_CAPACITY);
+});
+
+setInterval(() => {
+    if (!ledScreen.classList.contains("hidden")) refreshLedDisplay();
+}, LED_REFRESH_MS);
 
 // URL'de ?qr=P06 gibi parametre varsa üyelikten sonra o QR akışına geç. / If the URL has a ?qr=P06 parameter, continue with it after membership.
 (async function initFromUrlQr() {

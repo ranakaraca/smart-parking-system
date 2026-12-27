@@ -29,7 +29,7 @@ Why this split works:
 ## 1. Set up Supabase
 
 1. Create a project at supabase.com.
-2. In **SQL Editor**, run `supabase/migrations/001_schema.sql` and then `002_seed_and_realtime.sql`.
+2. In **SQL Editor**, run the files in `supabase/migrations/` in order: `001_schema.sql`, `002_seed_and_realtime.sql`, `003_camera_events.sql`, `004_grant_spots_read.sql`.
 3. Go to **Project Settings → Database → Connect** and copy the **Session pooler** connection details. EC2 is IPv4-only by default, and Supabase's direct host is IPv6, so you need the pooler.
    - JDBC URL: `jdbc:postgresql://aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require`
    - User: `postgres.<project-ref>`
